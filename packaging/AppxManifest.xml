@@ -4,23 +4,33 @@
          xmlns:desktop="http://schemas.microsoft.com/appx/manifest/desktop/windows10"
          xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
          IgnorableNamespaces="uap desktop rescap">
-  <Identity Name="Killuazyt.zPDF" Publisher="CN=zPDF Local Development" Version="0.2.0.0" ProcessorArchitecture="x64"/>
+  <Identity Name="Killuazyt.zPDF" Publisher="CN=zPDF Local Development" Version="0.3.2.0" ProcessorArchitecture="x64"/>
   <Properties>
     <DisplayName>zPDF</DisplayName>
     <PublisherDisplayName>zPDF</PublisherDisplayName>
     <Logo>Assets\StoreLogo.png</Logo>
-    <Description>中英文 PDF 划词翻译阅读器</Description>
+    <Description>支持按书翻译的本地 PDF 与电子书阅读器</Description>
   </Properties>
   <Dependencies><TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.19041.0" MaxVersionTested="10.0.26100.0"/></Dependencies>
   <Resources><Resource Language="zh-CN"/><Resource Language="en-US"/></Resources>
   <Applications>
     <Application Id="Reader" Executable="zPDF.exe" EntryPoint="Windows.FullTrustApplication">
-      <uap:VisualElements DisplayName="zPDF" Description="中英文 PDF 划词翻译阅读器"
+      <uap:VisualElements DisplayName="zPDF" Description="本地 PDF 与电子书阅读器"
                           BackgroundColor="#21483F" Square150x150Logo="Assets\Logo.png" Square44x44Logo="Assets\SmallLogo.png"/>
       <Extensions>
         <uap:Extension Category="windows.fileTypeAssociation">
           <uap:FileTypeAssociation Name="pdf">
             <uap:SupportedFileTypes><uap:FileType>.pdf</uap:FileType></uap:SupportedFileTypes>
+          </uap:FileTypeAssociation>
+        </uap:Extension>
+        <uap:Extension Category="windows.fileTypeAssociation">
+          <uap:FileTypeAssociation Name="ebooks">
+            <uap:SupportedFileTypes>
+              <uap:FileType>.epub</uap:FileType>
+              <uap:FileType>.txt</uap:FileType>
+              <uap:FileType>.mobi</uap:FileType>
+              <uap:FileType>.azw3</uap:FileType>
+            </uap:SupportedFileTypes>
           </uap:FileTypeAssociation>
         </uap:Extension>
       </Extensions>

@@ -1,8 +1,10 @@
 # zPDF
 
-zPDF 是一个 Windows 桌面 PDF 阅读器。可以在英文书里双击选词、拖选几个字母，也可以在中文扫描书里跨行选段，直接查看译文。
+zPDF 是一个 Windows 本地图书阅读器，支持 PDF、EPUB、TXT、MOBI 和 AZW3。在中文扫描书里可以跨行选字、复制，在需要翻译的外文书里可以单独开启划词翻译。
 
 ## 安装与打开
+
+在 [GitHub Releases](https://github.com/Killuazyt/zPDF/releases/latest) 下载 Windows x64 安装包和配套公钥证书。
 
 使用 Windows 10 2004 或更高版本的 x64 系统，安装 [.NET 8 桌面运行时（x64）](https://dotnet.microsoft.com/download/dotnet/8.0) 和 [Edge WebView2 Evergreen Runtime](https://developer.microsoft.com/microsoft-edge/webview2/)。应用随附阅读界面与 PDF.js，在无网络时也可打开本地图书。
 
@@ -12,16 +14,27 @@ zPDF 是一个 Windows 桌面 PDF 阅读器。可以在英文书里双击选词�
 # 在安装包所在目录运行，第一次信任开发证书时需要管理员权限
 Import-Certificate -FilePath .\zPDF-signing.cer -CertStoreLocation Cert:\LocalMachine\TrustedPeople
 # 日常用户账户
-Add-AppxPackage -Path .\zPDF-0.2.0.0-x64.msix
+Add-AppxPackage -Path .\zPDF-0.3.2.0-x64.msix
 ```
 
 ## 阅读与划词
 
-- 从 Windows 资源管理器把 PDF 拖到 zPDF 窗口，即可打开或切换图书。也可点击“打开文件”。
+- 把图书拖到窗口，或点击“打开文件”。也可以在 Windows 的“打开方式”中选择 zPDF。
+- 首页顶部可继续上一本书，下方的近期书架按最近打开时间排列。点击封面即可续读。PDF 取第一页，EPUB 和 Kindle 图书优先用内嵌封面，其他图书按书名生成封面。阅读时点击左上角“首页”即可切换。文件搬家后可重新定位，“移除”和“清空近期”会移除相应记录和封面缓存，原书与续读位置保留。升级后首次成功打开的图书会加入书架。
 - 在正文上按住 Ctrl 并滚动滚轮，可围绕鼠标位置缩放。再次打开同一份 PDF 时，会恢复缩放、旋转和页内阅读位置。
 - 有可用文字层的页面支持直接选择、双击选词和复制。纯扫描页在停留后自动识别，完成后可用同样的手势选取正文。原文字层错位时，可以重新识别当前页或框选一个区域识别。
 - OCR 在本机运行，所需语言可在 Windows 的“设置 → 时间和语言 → 语言”中添加。默认自动识别，也可手选简中或英语。整页结果缓存在当前用户的应用数据目录，下次阅读时复用。
-- 配置好翻译服务后，默认在划词结束时自动翻译。想自己控制每次调用，可在设置里开启手动翻译并保存。升级自 0.1.3 时沿用供应商和密钥，翻译模式切换为新的默认值。
+- 每本书首次打开时翻译默认关闭。勾选工具栏上的“启用翻译”后，配置好的服务会在划选结束时翻译。想逐次决定，可在设置里选择“手动翻译”。下次打开同一本书会记住开关。关闭翻译时仍可以选字、复制或在 PDF 上框选识别。
+
+## 电子书格式
+
+| 格式 | 阅读支持 |
+| --- | --- |
+| EPUB | 支持无 DRM、可重排的 EPUB 2/3，包括章节目录、插图和书内链接。可通过工具栏切章和调整字号，重开时恢复到上次阅读的段落。 |
+| TXT | 识别 UTF-8、UTF-16 和 GB18030（含常见 GBK 中文文本）。根据“第一章”“Chapter 1”等章标题建立目录。 |
+| MOBI / AZW3 | 支持无 DRM 的可重排 Mobipocket 和 Kindle KF8 图书，提取正文、可识别的书内插图与目录，使用阅读器的字体和版式。 |
+
+这些格式均可离线阅读、复制和按书开启翻译。TXT 与 Kindle 文件在内存中转换为阅读器可排版的章节，原文件保持原样。带 DRM 或固定版式的电子书会显示相应提示。
 
 ## 翻译配置
 
@@ -43,6 +56,7 @@ Add-AppxPackage -Path .\zPDF-0.2.0.0-x64.msix
 cd web
 npm.cmd ci
 npm.cmd test
+npm.cmd run test:epub
 cd ..
 dotnet build src/ZPdf/ZPdf.csproj -c Release
 dotnet run --project tests/TranslationChecks

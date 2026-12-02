@@ -2,6 +2,7 @@ using System.IO;
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Windows;
+using System.Windows.Media.Imaging;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.Wpf;
 using Microsoft.Win32;
@@ -13,10 +14,12 @@ public sealed class ReaderWindow : Window
     private const string Host = "reader.zpdf.invalid";
     private const string Origin = "https://" + Host;
     private const string Home = Origin + "/index.html";
+    private const string BookFilter = "图书 (*.pdf;*.epub;*.txt;*.mobi;*.azw3)|*.pdf;*.epub;*.txt;*.mobi;*.azw3";
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     private readonly WebView2 browser = new() { AllowExternalDrop = true };
     private readonly OcrService ocr = new();
     private readonly TranslationService translators = new();
+    private readonly ReadingLibrary library = new();
     private readonly CancellationTokenSource lifetime = new();
     private CancellationTokenSource documentLife = new();
     private CancellationTokenSource? pendingTranslation;
@@ -24,7 +27,11 @@ public sealed class ReaderWindow : Window
     private int openVersion;
     private string? launchPath;
 
-    private sealed record Document(string Path, string Fingerprint, FileStream Stream);
+    private sealed record Document(string Path, string Fingerprint, string Format, FileStream Stream)
+    {
+        public bool Parsed { get; set; }
+        public bool TranslationEnabled { get; set; }
+    }
 
     public ReaderWindow(string? path)
     {
@@ -63,7 +70,18 @@ public sealed class ReaderWindow : Window
             core.Settings.IsStatusBarEnabled = false;
             core.SetVirtualHostNameToFolderMapping(Host, assets, CoreWebView2HostResourceAccessKind.Deny);
             core.NavigationStarting += (_, args) => args.Cancel = args.Uri != Home;
+            core.FrameNavigationStarting += (_, args) => args.Cancel = !IsBookFrame(args.Uri);
+            // PDF.js and the ebook renderer run offline. Cloud translation uses the native client.
+            core.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.All,
+                CoreWebView2WebResourceRequestSourceKinds.All);
+            core.WebResourceRequested += (_, args) =>
+            {
+                if (!IsBundledResource(args.Request.Uri))
+                    args.Response = env.CreateWebResourceResponse(null, 403, "Offline reader", "");
+            };
             core.NewWindowRequested += (_, args) => args.Handled = true;
+            core.DownloadStarting += (_, args) => args.Cancel = true;
+            core.LaunchingExternalUriScheme += (_, args) => args.Cancel = true;
             core.PermissionRequested += (_, args) => args.State = CoreWebView2PermissionState.Deny;
             core.WebMessageReceived += OnMessage;
             core.Navigate(Home);
@@ -77,6 +95,12 @@ public sealed class ReaderWindow : Window
         }
     }
 
+    private static bool IsBookFrame(string url) => url is "about:blank" or "about:srcdoc"
+        || url.StartsWith("blob:" + Origin + "/", StringComparison.Ordinal);
+
+    private static bool IsBundledResource(string url) => url.StartsWith(Origin + "/", StringComparison.Ordinal)
+        || url.StartsWith("data:", StringComparison.Ordinal) || IsBookFrame(url);
+
     private Document SelectedBook(JsonElement payload) =>
         document is { } current && Value(payload, "fingerprint") == current.Fingerprint
             ? current : throw new InvalidOperationException("文档已切换，请重新选择。");
@@ -87,7 +111,7 @@ public sealed class ReaderWindow : Window
         var begin = payload.GetProperty("begin").GetInt64();
         var end = payload.GetProperty("end").GetInt64();
         if (begin < 0 || end <= begin || end > book.Stream.Length || end - begin > 512 * 1024)
-            throw new IOException("PDF 请求的字节范围无效。");
+            throw new IOException("图书请求的字节范围无效。");
         var bytes = new byte[(int)(end - begin)];
         var ct = documentLife.Token;
         int count = 0;
@@ -101,29 +125,47 @@ public sealed class ReaderWindow : Window
         return new { base64 = bytes };
     }
 
-    private async Task OpenAsync(string path)
+    private void ReleaseDocument()
+    {
+        documentLife.Cancel();
+        documentLife.Dispose();
+        documentLife = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
+        pendingTranslation?.Cancel();
+        document?.Stream.Dispose();
+        document = null;
+    }
+
+    private async Task OpenAsync(string path, string? expectedId = null)
     {
         var version = ++openVersion;
         var file = Path.GetFullPath(path);
-        if (!File.Exists(file) || !Path.GetExtension(file).Equals(".pdf", StringComparison.OrdinalIgnoreCase))
-            throw new IOException("请选择可以读取的 PDF 文件。");
+        var format = Path.GetExtension(file).TrimStart('.').ToLowerInvariant();
+        if (format is not ("pdf" or "epub" or "txt" or "mobi" or "azw3") || !File.Exists(file))
+            throw new IOException("请选择可以读取的 PDF、EPUB、TXT、MOBI 或 AZW3 文件。");
         var input = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.Read, 65536, FileOptions.Asynchronous);
         try
         {
             if (input.Length == 0) throw new IOException("文件为空。");
             var fingerprint = Convert.ToHexString(await SHA256.HashDataAsync(input, lifetime.Token));
             if (version != openVersion || lifetime.IsCancellationRequested) return;
-            documentLife.Cancel();
-            documentLife.Dispose();
-            documentLife = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
-            pendingTranslation?.Cancel();
-            document?.Stream.Dispose();
-            document = new Document(file, fingerprint, input);
+            if (expectedId is not null && fingerprint != expectedId)
+                throw new InvalidDataException("文件内容与记录的书籍不同，请重新选择原书。");
+            var enabled = library.IsTranslationEnabled(fingerprint);
+            ReleaseDocument();
+            document = new Document(file, fingerprint, format, input) { TranslationEnabled = enabled };
         }
         finally { if (document?.Stream != input) input.Dispose(); }
         var name = Path.GetFileName(file);
         Title = name + " · zPDF";
-        Post(new { @event = "document", data = new { name, fingerprint = document.Fingerprint, length = input.Length } });
+        Post(new { @event = "document", data = new { name, fingerprint = document.Fingerprint, format,
+            length = input.Length, translationEnabled = document.TranslationEnabled } });
+    }
+
+    private async Task<string?> PickBookAsync(string title)
+    {
+        var dialog = new OpenFileDialog { Filter = BookFilter, Title = title };
+        // WebView2's callback must unwind before entering the native modal loop.
+        return await Dispatcher.InvokeAsync(() => dialog.ShowDialog(this) == true ? dialog.FileName : null);
     }
 
     private void Post(object value)
@@ -147,7 +189,7 @@ public sealed class ReaderWindow : Window
             if (req.ValueKind == JsonValueKind.String && req.GetString() == "drop")
             {
                 if (e.AdditionalObjects?.FirstOrDefault() is not CoreWebView2File file || string.IsNullOrWhiteSpace(file.Path))
-                    throw new IOException("未收到本地 PDF 文件，请从资源管理器拖入或使用“打开文件”。");
+                    throw new IOException("未收到本地图书，请从资源管理器拖入或使用“打开文件”。");
                 await OpenAsync(file.Path);
                 return;
             }
@@ -164,14 +206,88 @@ public sealed class ReaderWindow : Window
                     }
                     break;
                 case "open":
-                    var dialog = new OpenFileDialog { Filter = "PDF 文档 (*.pdf)|*.pdf", Title = "打开一本书" };
-                    // A native modal dialog starts its own message loop. Let WebView2 return
-                    // from this callback before opening the picker on the WPF dispatcher.
-                    if (await Dispatcher.InvokeAsync(() => dialog.ShowDialog(this)) == true)
-                        await OpenAsync(dialog.FileName);
+                    if (await PickBookAsync("打开一本书") is { } path) await OpenAsync(path);
                     break;
                 case "book/read":
                     result = await ReadBookAsync(payload);
+                    break;
+                case "book/parsed":
+                    var parsed = SelectedBook(payload);
+                    if (!parsed.Parsed)
+                    {
+                        string title = Label(payload, "title") ?? Path.GetFileName(parsed.Path);
+                        library.Opened(parsed.Fingerprint, parsed.Path, title, parsed.Format, Label(payload, "position"));
+                        parsed.Parsed = true;
+                    }
+                    result = new { hasCover = library.HasCover(parsed.Fingerprint) };
+                    break;
+                case "book/cover":
+                    var coverBook = SelectedBook(payload);
+                    if (!coverBook.Parsed) throw new InvalidOperationException("请在图书打开后保存封面。");
+                    var encoded = Value(payload, "base64");
+                    if (encoded is null || encoded.Length > (ReadingLibrary.MaxCoverBytes + 2) / 3 * 4)
+                        throw new IOException("封面缩略图过大。");
+                    var jpeg = Convert.FromBase64String(encoded);
+                    using (var stream = new MemoryStream(jpeg))
+                    {
+                        var decoder = new JpegBitmapDecoder(stream, BitmapCreateOptions.DelayCreation, BitmapCacheOption.None);
+                        var frame = decoder.Frames[0];
+                        if (frame.PixelWidth is < 1 or > 1024 || frame.PixelHeight is < 1 or > 1024)
+                            throw new IOException("封面尺寸超出范围。");
+                    }
+                    library.SaveCover(coverBook.Fingerprint, jpeg);
+                    break;
+                case "recent/cover":
+                    var cover = library.ReadCover(Value(payload, "id") ?? "");
+                    result = cover is null ? null : new { base64 = cover };
+                    break;
+                case "book/progress":
+                    var active = SelectedBook(payload);
+                    if (active.Parsed && Label(payload, "position") is { } position)
+                        library.SetPosition(active.Fingerprint, position);
+                    break;
+                case "book/translation":
+                    var selected = SelectedBook(payload);
+                    bool enabled = payload.GetProperty("enabled").GetBoolean();
+                    if (!enabled)
+                    {
+                        selected.TranslationEnabled = false;
+                        pendingTranslation?.Cancel();
+                    }
+                    library.SetTranslation(selected.Fingerprint, enabled);
+                    selected.TranslationEnabled = enabled;
+                    break;
+                case "book/close":
+                    SelectedBook(payload);
+                    ++openVersion;
+                    ReleaseDocument();
+                    Title = "zPDF";
+                    break;
+                case "recent/list":
+                    result = library.Recent().Select(b => new { b.Id, b.Title, b.Format, b.Position, b.LastOpened,
+                        missing = !File.Exists(b.Path) }).ToArray();
+                    break;
+                case "recent/open":
+                    var recent = library.Find(Value(payload, "id") ?? "");
+                    bool missing = !File.Exists(recent.Path);
+                    if (!missing)
+                    {
+                        try { await OpenAsync(recent.Path, recent.Id); }
+                        catch (Exception ex) when (ex is InvalidDataException or FileNotFoundException or DirectoryNotFoundException)
+                        { missing = true; }
+                    }
+                    result = new { missing };
+                    break;
+                case "recent/locate":
+                    var moved = library.Find(Value(payload, "id") ?? "");
+                    if (await PickBookAsync("重新定位 · " + moved.Title) is { } newPath)
+                        await OpenAsync(newPath, moved.Id);
+                    break;
+                case "recent/remove":
+                    library.Remove(Value(payload, "id") ?? "");
+                    break;
+                case "recent/clear":
+                    library.Clear();
                     break;
                 case "settings/get":
                     result = translators.GetSettings(Value(payload, "provider"));
@@ -184,16 +300,25 @@ public sealed class ReaderWindow : Window
                     result = new { text = await translators.TestAsync(lifetime.Token) };
                     break;
                 case "translate":
+                    var source = SelectedBook(payload);
+                    if (!source.Parsed || !source.TranslationEnabled || !library.IsTranslationEnabled(source.Fingerprint))
+                        throw new InvalidOperationException("请先为当前图书启用翻译。");
                     pendingTranslation?.Cancel();
                     using (var request = CancellationTokenSource.CreateLinkedTokenSource(documentLife.Token))
                     {
                         pendingTranslation = request;
-                        try { result = new { text = await translators.TranslateAsync(Value(payload, "text") ?? "", Value(payload, "target"), request.Token) }; }
+                        try
+                        {
+                            var translation = await translators.TranslateAsync(Value(payload, "text") ?? "", Value(payload, "target"), request.Token);
+                            request.Token.ThrowIfCancellationRequested();
+                            result = new { text = translation };
+                        }
                         finally { if (ReferenceEquals(pendingTranslation, request)) pendingTranslation = null; }
                     }
                     break;
                 case "ocr":
                     var book = SelectedBook(payload);
+                    if (book.Format != "pdf") throw new InvalidOperationException("本机 OCR 适用于 PDF 页面。");
                     var region = payload.TryGetProperty("region", out var rect) ? rect.Deserialize<OcrRegion>(Json) : null;
                     result = await ocr.RecognizeAsync(book.Path, book.Fingerprint, payload.GetProperty("page").GetInt32(),
                         Value(payload, "language") ?? "auto", region, documentLife.Token);
@@ -209,5 +334,11 @@ public sealed class ReaderWindow : Window
             if (id.HasValue) Post(new { id, ok = false, error });
             else Post(new { @event = "error", data = new { message = error } });
         }
+    }
+
+    private static string? Label(JsonElement payload, string key)
+    {
+        var text = Value(payload, key)?.Trim();
+        return string.IsNullOrEmpty(text) ? null : text[..Math.Min(512, text.Length)];
     }
 }

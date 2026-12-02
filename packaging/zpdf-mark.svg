@@ -1,0 +1,70 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="18 23 470 470">
+  <title>木木枭靠在摊开的书上</title>
+  <defs>
+    <radialGradient id="feathers" cx=".38" cy=".23" r=".85">
+      <stop stop-color="#f8daba"/><stop offset=".57" stop-color="#e8bd94"/><stop offset=".87" stop-color="#d1a47e"/><stop offset="1" stop-color="#b99172"/>
+    </radialGradient>
+    <linearGradient id="belly" x2=".52" y2="1"><stop stop-color="#fff7df"/><stop offset="1" stop-color="#ded1b6"/></linearGradient>
+    <linearGradient id="wing" x1=".2" y1="0" x2=".76" y2="1"><stop stop-color="#e6b58a"/><stop offset=".58" stop-color="#d4a27c"/><stop offset="1" stop-color="#be8f72"/></linearGradient>
+    <radialGradient id="face" cx=".47" cy=".34" r=".86"><stop stop-color="#fffdf0"/><stop offset=".70" stop-color="#fff7e6"/><stop offset="1" stop-color="#f1dfc5"/></radialGradient>
+    <linearGradient id="leaf" x1=".3" x2=".82" y2="1"><stop stop-color="#89c9a0"/><stop offset=".56" stop-color="#4da98a"/><stop offset="1" stop-color="#2c7964"/></linearGradient>
+    <linearGradient id="winglit" x2=".8" y2=".9"><stop stop-color="#f5d4b2"/><stop offset="1" stop-color="#e3b68e"/></linearGradient>
+    <linearGradient id="leftpage" x1=".03" y1="0" x2="1" y2=".9"><stop stop-color="#fff6d9"/><stop offset=".65" stop-color="#ffedc6"/><stop offset="1" stop-color="#d9bd94"/></linearGradient>
+    <linearGradient id="rightpage" x1="0" y1=".8" x2=".8" y2=".15"><stop stop-color="#dac296"/><stop offset=".35" stop-color="#fff0cd"/><stop offset="1" stop-color="#fff9dd"/></linearGradient>
+    <linearGradient id="cloth" x1="0" y1=".2" x2=".95" y2=".85"><stop stop-color="#6a9b8b"/><stop offset=".48" stop-color="#376d65"/><stop offset="1" stop-color="#2e5c57"/></linearGradient>
+    <linearGradient id="bill" x1="0" y1="0" x2=".7" y2="1"><stop stop-color="#fffef1"/><stop offset=".69" stop-color="#fff9e8"/><stop offset="1" stop-color="#d9d1bd"/></linearGradient>
+    <radialGradient id="blush"><stop stop-color="#efa38a" stop-opacity=".52"/><stop offset="1" stop-color="#efa38a" stop-opacity="0"/></radialGradient>
+  </defs>
+  <g stroke-linecap="round" stroke-linejoin="round">
+    <!-- The back of the cloth binding shows below the curved page block. -->
+    <path d="M37 327c51-4 126 1 186 39 13 8 23 17 30 26 46-32 119-50 199-51l21 49c2 5-1 10-7 11-78 5-137 25-191 55-10 6-20 8-29 3-62-32-137-52-204-60-7-1-10-4-10-10z" fill="url(#cloth)" stroke="#39534c" stroke-width="4"/>
+    <path d="M40 380c75 11 152 33 209 66 5 3 13 4 20 0 53-30 126-51 194-56" fill="none" stroke="#91ad91" stroke-width="2.8"/>
+    <!-- The body is the whole rounded silhouette. The face is turned into the left shoulder. -->
+    <path d="M365 287c18-11 39-12 48-9-5 13-15 24-28 34 17-4 25-3 31-1-9 13-25 24-47 28z" fill="url(#leaf)" stroke="#4a7561" stroke-width="3.5"/>
+    <path d="M102 251c-7-53 4-108 37-146 32-37 71-54 119-53 51-2 96 18 128 56 31 36 44 91 39 140-4 45-23 82-57 108-26 20-60 32-102 32-67 0-117-24-145-69-11-18-17-43-19-68z" fill="url(#feathers)" stroke="#785e50" stroke-width="4.5"/>
+    <path d="M129 141c23-44 60-68 103-77m18-2 12-1" fill="none" stroke="#fff3df" stroke-opacity=".7" stroke-width="5"/>
+    <path d="M296 69c7 0 13 2 18 4" fill="none" stroke="#f9dcba" stroke-width="3.4"/>
+    <path d="M133 290c31-2 61-9 89-24 20 13 61 13 93 3 28-10 44-21 59-39 13 55-1 101-27 128-17 18-46 28-77 30-11 0-22-1-31-4-30 1-53-3-72-16-26-17-36-44-34-78z" fill="url(#belly)"/>
+    <path d="M128 283c-15-12-26-21-29-33-4 29-1 56 8 72 1-6 2-9 3-12 5 12 11 21 17 25 1-7 2-13 2-17 5 8 11 14 17 16 5-19 1-32-18-51z" fill="url(#wing)" stroke="#a58168" stroke-width="2.8"/>
+    <path d="M402 200c13 17 15 42 11 65-6 35-25 67-55 82 2-6 4-11 5-14-11 12-25 19-36 21 4-5 6-10 7-15-10 7-18 10-25 9 3-24 9-48 20-71 16-34 40-60 73-77z" fill="url(#wing)" stroke="#99775e" stroke-width="3.2"/>
+    <path d="M392 220c-15 5-32 22-41 36 4-5 10-8 15-9-8 9-14 17-16 25 8-10 20-19 31-29" fill="url(#winglit)" opacity=".9"/>
+    <path d="M405 248c-5 33-22 58-36 71m14-8c-5 7-10 12-15 16" fill="none" stroke="#ad846a" stroke-width="2.8"/>
+    <!-- Joined facial discs, drawn in the tilted plane of the head. -->
+    <g transform="rotate(-11 230 186)">
+      <path d="M103 176c-1-39 16-69 47-81 22-8 49-4 68 12 18-18 44-24 71-16 36 11 58 42 59 80 1 36-20 65-49 78-21 10-47 11-69-2-20 11-42 12-63 5-36-11-61-39-64-76z" fill="url(#face)" stroke="#80644f" stroke-width="3.8"/>
+      <path d="M115 150c4-17 15-31 29-39m97-3c14-8 27-10 43-7" fill="none" stroke="#fffdf1" stroke-width="5.2"/>
+      <ellipse cx="164" cy="196" rx="23" ry="13" fill="url(#blush)"/>
+      <ellipse cx="299" cy="199" rx="24" ry="13" fill="url(#blush)"/>
+      <path d="M135 166c7 8 16 12 25 11 10-1 18-6 23-12-3 15-13 23-24 23-11 0-19-8-24-22z" fill="#4f3d36"/>
+      <path d="M260 162c7 8 15 13 24 13 10 0 19-4 26-11-4 15-14 23-26 23-11-1-20-9-24-25z" fill="#4f3d36"/>
+      <path d="M192 180c-1-12 7-30 17-34 9-4 20 4 25 14 6 12 7 27 3 37-3 10-12 21-21 23-12-4-23-20-24-40z" fill="#dd945d" stroke="#785f4a" stroke-width="3.6"/>
+      <path d="M192 181c-2-14 6-30 16-35 10-5 21 4 26 16 4 10 5 21 3 28-9 7-27 11-40 5-3-4-4-8-5-14z" fill="url(#bill)" stroke="#785f4a" stroke-width="3.4"/>
+      <path d="M202 164c2-5 5-9 10-12" fill="none" stroke="white" stroke-width="3"/>
+      <path d="M208 207c4 4 8 6 11 6" fill="none" stroke="#f6bc89" stroke-width="2.7"/>
+    </g>
+    <!-- Two leaves growing from the chest, each with a single folded vein. -->
+    <g transform="rotate(-9 238 267)">
+      <path d="M237 270c-12-23-37-30-59-25-9 2-17 6-26 11 11 22 32 36 55 34 15-1 24-7 31-14z" fill="url(#leaf)" stroke="#447e68" stroke-width="3.5"/>
+      <path d="M235 272c17-23 45-30 76-17-7 21-23 35-45 37-13 1-24-6-32-13z" fill="url(#leaf)" stroke="#447e68" stroke-width="3.5"/>
+      <path d="M173 257c9-4 23-4 32-1m53 10c9-5 20-8 29-6" fill="none" stroke="#a4d8b2" stroke-width="3.5"/>
+      <path d="M195 267c14 1 28 5 40 9m3 0c11-3 20-4 28-4" fill="none" stroke="#408a73" stroke-width="2.4"/>
+    </g>
+    <!-- Folded pages over the lower belly, with gently uneven, hand-bound edges. -->
+    <path d="M47 329c68-7 145 4 202 44 57-34 123-50 196-48l15 53 4 12c-83 5-150 26-206 58-64-35-135-57-216-66z" fill="#e4cea3" stroke="#957e61" stroke-width="3.4"/>
+    <path d="M48 328c66-8 140 1 199 42l11 67c-65-34-136-55-214-64z" fill="url(#leftpage)" stroke="#9b866c" stroke-width="2.7"/>
+    <path d="M247 370c56-36 123-53 194-51l18 56c-75 5-143 27-201 62z" fill="url(#rightpage)" stroke="#9b866c" stroke-width="2.7"/>
+    <path d="M74 332c20-15 35-40 47-65 43 13 92 51 126 103-59-37-112-43-173-38z" fill="#c7ac85" opacity=".24"/>
+    <path d="M71 329c18-17 37-46 47-71 47 20 96 64 129 112-53-36-121-46-176-41z" fill="url(#leftpage)" stroke="#a89375" stroke-width="2.4"/>
+    <path d="M111 309c6-7 12-15 15-21m-8 24c5-6 9-12 12-17" fill="none" stroke="#dfc99f" stroke-width="2.3"/>
+    <path d="M246 370c5 16 8 41 12 65" fill="none" stroke="#aa8961" stroke-width="4.8"/>
+    <path d="M59 380c55 8 107 23 146 40m80 3c53-23 112-37 164-42" fill="none" stroke="#bfaa85" stroke-width="2"/>
+    <path d="M76 347c35 0 65 5 91 14m-86-5c33 1 52 5 67 9m154 10c23-10 47-17 71-20m-66 27c19-7 37-12 54-15" fill="none" stroke="#d5bd94" stroke-width="2.5" opacity=".8"/>
+    <path d="M379 387c8-3 18-5 27-6l9 40-12-5-8 9z" fill="#c87e5d" stroke="#956248" stroke-width="2"/>
+    <!-- Soft toes rest on the far page edge. -->
+    <path d="M162 326c-5-4-11-2-15 3-4 6-5 14-3 19 6-1 11-4 16-9-2 5-2 9 0 12 8-3 13-9 15-16 0-6-5-11-13-9z" fill="#e9a776" stroke="#ac8062" stroke-width="2.8"/>
+    <path d="M151 332c-2 3-3 5-3 8m17-6-2 7" fill="none" stroke="#ffd29c" stroke-width="2.5"/>
+    <!-- The nearer wing lightly holds the page instead of hiding the face or bow. -->
+    <path d="M383 302c-6 12-17 22-30 28-15 6-26 12-30 21 9 2 16 1 22-1-2 4-3 7-3 10 9 0 18-4 26-10l-2 7c17-5 29-20 32-37" fill="url(#wing)" stroke="#a17c60" stroke-width="2.9"/>
+    <path d="M371 324c-8 7-16 12-23 14" fill="none" stroke="#f0c9a0" stroke-width="3.6"/>
+  </g>
+</svg>

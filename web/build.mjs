@@ -21,4 +21,7 @@ for (const asset of ["pdf_viewer.mjs", "pdf_viewer.css", "images"]) {
 // references even though only its production browser files are distributed.
 const viewer = path.join(vendor, "pdf_viewer.mjs");
 await writeFile(viewer, (await readFile(viewer, "utf8")).replace(/^\/\/# sourceMappingURL=.*$/gm, ""));
-console.log("Built the local PDF reader in web/dist");
+const modules = path.join(root, "node_modules");
+await cp(path.join(modules, "jszip/dist/jszip.min.js"), path.join(vendor, "jszip.min.js"));
+await cp(path.join(modules, "jszip/LICENSE.markdown"), path.join(vendor, "JSZip-LICENSE.txt"));
+console.log("Built the local reader in web/dist");

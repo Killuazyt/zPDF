@@ -26,7 +26,7 @@ export function rpc(type, payload = {}) {
   const id = crypto.randomUUID();
   return new Promise((resolve, reject) => {
     // The native file picker waits for the user and may remain open indefinitely.
-    const timer = type === "open" ? null : setTimeout(() => {
+    const timer = type === "open" || type === "recent/locate" ? null : setTimeout(() => {
       requests.delete(id);
       reject(new Error(type === "ocr" ? "识别超时，请尝试框选局部文字。" : "请求超时，请重试。"));
     }, type === "ocr" ? 180000 : 120000);

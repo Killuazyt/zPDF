@@ -132,6 +132,50 @@ try
     await Expect<OperationCanceledException>(() => service.TestAsync(new CancellationToken(true)), "caller cancellation");
     Check(requestCount == 1, "first request delivered once");
     Console.WriteLine("Translation checks passed: provider contracts, ACS3 signature, preferences, credential isolation, validation, errors and cancellation.");
+
+    var libraryFile = Path.Combine(directory.FullName, "library.json");
+    var books = new ReadingLibrary(libraryFile);
+    var secondWindow = new ReadingLibrary(libraryFile);
+    string firstPath = Path.Combine(directory.FullName, "book.pdf");
+    string secondPath = Path.Combine(directory.FullName, "other", "book.pdf");
+    Check(books.Recent().Count == 0 && !books.IsTranslationEnabled("A"), "new book defaults to offline reading");
+    books.Opened("A", firstPath, "book", "pdf", "第 2 页");
+    books.SetTranslation("A", true);
+    secondWindow.Opened("B", secondPath, "book", "pdf", null);
+    Check(books.Recent().Select(x => x.Id).SequenceEqual(["B", "A"]), "two same names at different paths");
+    Check(!secondWindow.IsTranslationEnabled("B") && secondWindow.IsTranslationEnabled("A"), "translation is book specific");
+    var movedPath = Path.Combine(directory.FullName, "renamed.pdf");
+    books.Opened("A", movedPath, "renamed", "pdf", null);
+    Check(secondWindow.Recent() is [{ Id: "A", Position: "第 2 页" }, { Id: "B" }] &&
+        secondWindow.Find("A").Path == movedPath, "relocation deduplicates and preserves position");
+    var firstOpenedAt = books.Find("A").LastOpened;
+    secondWindow.SetPosition("A", "第 3 页");
+    Check(books.Find("A").Position == "第 3 页" && books.Find("A").LastOpened == firstOpenedAt, "progress preserves open time");
+    books.Remove("A");
+    books.SetPosition("A", "第 4 页");
+    Check(books.Recent().Count == 1 && secondWindow.IsTranslationEnabled("A"), "late progress cannot resurrect removed book");
+    secondWindow.Clear();
+    Check(!books.Recent().Any() && books.IsTranslationEnabled("A"), "clearing recent preserves per-book preferences");
+    Parallel.For(0, 8, i => new ReadingLibrary(libraryFile).Opened(i.ToString(), i + ".epub", i.ToString(), "epub", "章"));
+    Check(books.Recent().Count == 8, "concurrent windows retain all successful opens");
+    secondWindow.SetTranslation("A", false);
+    Check(!new ReadingLibrary(libraryFile).IsTranslationEnabled("A"), "switching off survives restart");
+    string coverId = Convert.ToHexString(SHA256.HashData("cover test"u8));
+    var jpeg = Convert.FromBase64String("/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/wAALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAACP/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AP7//2Q==");
+    books.Opened(coverId, firstPath, "PNG test", "pdf", null);
+    await Expect<IOException>(() => Task.Run(() => books.SaveCover(coverId, new byte[ReadingLibrary.MaxCoverBytes + 1])), "reject large thumbnails");
+    await Expect<IOException>(() => Task.Run(() => books.SaveCover(coverId, [1,2,3,4])), "reject non JPEG");
+    books.SaveCover(coverId, jpeg);
+    Check(secondWindow.ReadCover(coverId)?.SequenceEqual(jpeg) == true, "persist real JPEG bytes");
+    books.SetTranslation(coverId, true);
+    books.Remove(coverId);
+    books.SaveCover(coverId, jpeg);
+    Check(!books.HasCover(coverId) && books.IsTranslationEnabled(coverId), "removal deletes cover and ignores late renderer reply");
+    books.Opened(coverId, firstPath, "book", "pdf", null);
+    books.SaveCover(coverId, jpeg);
+    secondWindow.Clear();
+    Check(books.ReadCover(coverId) is null && !books.HasCover(coverId), "clear removes thumbnail from disk");
+    Console.WriteLine("Reading library checks passed: defaults, persistence, order, relocation, per-book preferences, concurrent updates and JPEG cover cache.");
 }
 finally { directory.Delete(true); }
 

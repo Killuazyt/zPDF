@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; font-src 'self' blob: data:; img-src 'self' blob: data:; connect-src 'self' blob: data:; base-uri 'none'; form-action 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; frame-src 'self' blob:; style-src 'self' 'unsafe-inline' blob:; font-src 'self' blob: data:; img-src 'self' blob: data:; connect-src 'self' blob: data:; base-uri 'none'; form-action 'none'">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="color-scheme" content="light">
   <title>zPDF 阅读器</title>
@@ -25,49 +25,66 @@
     <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M16 8V3H3v13h5"/></symbol>
   </svg>
   <header>
-    <div class="brand"><span class="mark"><svg><use href="#i-book"/></svg></span><span>zPDF</span></div>
-    <span class="divider"></span><span id="docTitle">阅读器</span>
+    <button id="home" class="brand" title="返回首页" aria-label="返回首页"><img class="mark" src="./zpdf-mark.png" alt=""><span>zPDF</span><span id="homeLabel" hidden>首页</span></button>
+    <span class="divider"></span><span id="docTitle">阅读首页</span>
     <div class="flex"></div>
     <button id="openTop"><svg><use href="#i-folder"/></svg>打开文件</button>
     <button id="settingsBtn"><svg><use href="#i-sliders"/></svg>设置</button>
   </header>
   <div id="toolbar" class="toolbar" hidden>
-    <div class="group">
+    <div class="group pdfOnly">
       <button id="prev" class="icon" title="上一页" aria-label="上一页"><svg><use href="#i-left"/></svg></button>
       <input id="page" type="number" value="1" min="1" aria-label="页码">
       <span class="muted">/ <span id="pageCount">1</span></span>
       <button id="next" class="icon" title="下一页" aria-label="下一页"><svg><use href="#i-right"/></svg></button>
-    </div><span class="divider"></span>
-    <div class="group">
+    </div><span class="divider pdfOnly"></span>
+    <div class="group pdfOnly">
       <button id="zoomOut" class="icon scale" title="缩小" aria-label="缩小">−</button>
       <select id="scale" aria-label="缩放" title="缩放（Ctrl + 鼠标滚轮）"><option value="page-width">适合宽度</option><option value="page-fit">适合页面</option><option value=".75">75%</option><option value="1">100%</option><option value="1.25">125%</option><option value="1.5">150%</option><option value="2">200%</option></select>
       <button id="zoomIn" class="icon scale" title="放大" aria-label="放大">+</button>
       <button id="rotate" class="icon" title="顺时针旋转" aria-label="顺时针旋转"><svg><use href="#i-rotate"/></svg></button>
     </div>
+    <div class="group ebookOnly">
+      <button id="chapterPrev" class="icon" title="上一章" aria-label="上一章"><svg><use href="#i-left"/></svg></button>
+      <select id="chapters" title="章节目录" aria-label="章节目录"></select>
+      <button id="chapterNext" class="icon" title="下一章" aria-label="下一章"><svg><use href="#i-right"/></svg></button>
+      <label for="fontSize">字号</label>
+      <select id="fontSize" aria-label="正文字号"><option>80%</option><option>90%</option><option selected>100%</option><option>110%</option><option>125%</option><option>150%</option><option>175%</option><option>200%</option></select>
+    </div>
     <div class="flex"></div>
-    <div class="group tools">
+    <label class="translationToggle"><input id="enableTranslation" type="checkbox">启用翻译</label>
+    <div class="group tools pdfOnly">
       <button id="selectMode" aria-pressed="true"><svg><use href="#i-type"/></svg>划词</button>
       <button id="boxMode" aria-pressed="false"><svg><use href="#i-frame"/></svg>框选识别</button>
     </div>
-    <button id="ocrPage" title="识别当前页并启用连续划词"><svg><use href="#i-scan"/></svg>识别本页</button>
+    <button id="ocrPage" class="pdfOnly" title="识别当前页并启用连续划词"><svg><use href="#i-scan"/></svg>识别本页</button>
   </div>
   <main>
-    <section id="empty" aria-labelledby="welcome">
-      <div class="welcomeMark"><svg><use href="#i-book"/></svg></div>
-      <h1 id="welcome">打开一本 PDF</h1>
-      <p>将书拖到这里，或从电脑中选择文件。</p>
-      <button id="openMain" class="primary"><svg><use href="#i-folder"/></svg>选择 PDF</button>
+    <section id="empty" aria-label="阅读首页">
+      <div id="welcome">
+        <img class="welcomeMark" src="./zpdf-mark.png" alt="">
+        <h1>打开一本书</h1>
+        <p>拖入 PDF、EPUB、TXT、MOBI 或 AZW3 开始阅读。</p>
+        <button id="openMain" class="primary"><svg><use href="#i-folder"/></svg>选择文件</button>
+      </div>
+      <div id="library" hidden>
+        <h1>继续阅读</h1>
+        <div id="continueBook"></div>
+        <div class="libraryHeading"><h2>近期阅读</h2><button id="clearRecent">清空近期</button></div>
+        <div id="recentBooks"></div>
+      </div>
     </section>
     <div id="scroll" tabindex="0" hidden><div id="viewer" class="pdfViewer"></div></div>
+    <div id="ebookView" hidden></div>
   </main>
   <footer><span class="dot"></span><span id="status" role="status">本地阅读</span></footer>
   <section id="card" aria-label="划词翻译" hidden>
-    <div class="cardHeading"><svg><use href="#i-translate"/></svg><strong>划词翻译</strong><span class="flex"></span><button id="closeCard" class="icon" title="关闭" aria-label="关闭翻译"><svg><use href="#i-x"/></svg></button></div>
+    <div class="cardHeading"><svg><use href="#i-type"/></svg><strong id="cardTitle">划词翻译</strong><span class="flex"></span><button id="closeCard" class="icon" title="关闭" aria-label="关闭"><svg><use href="#i-x"/></svg></button></div>
     <label for="source">原文</label>
     <textarea id="source" rows="3" spellcheck="false"></textarea>
-    <div class="translationHead"><label>译文</label><button id="copy" class="icon" title="复制译文" aria-label="复制译文" disabled><svg><use href="#i-copy"/></svg></button></div>
+    <div class="translationHead" id="translationHead"><label>译文</label><button id="copy" class="icon" title="复制译文" aria-label="复制译文" disabled><svg><use href="#i-copy"/></svg></button></div>
     <div id="result" aria-live="polite"></div>
-    <div class="cardActions"><button id="cardConfig">翻译设置</button><button id="translate" class="primary"><svg><use href="#i-translate"/></svg>翻译</button></div>
+    <div class="cardActions"><button id="cardConfig">翻译设置</button><button id="copySource" hidden><svg><use href="#i-copy"/></svg>复制原文</button><button id="translate" class="primary"><svg><use href="#i-translate"/></svg>翻译</button></div>
   </section>
   <dialog id="settings"><form id="configForm" autocomplete="off">
     <div class="dialogHeader"><h2>阅读设置</h2><button id="closeSettings" type="button" class="icon" title="关闭" aria-label="关闭设置"><svg><use href="#i-x"/></svg></button></div>

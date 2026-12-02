@@ -16,9 +16,9 @@ header, .toolbar, footer, .group, .cardHeading, .translationHead, .dialogHeader,
 header, .toolbar, footer { flex: none; }
 header { height: 61px; padding: 0 22px; border-bottom: 1px solid var(--line); background: var(--paper); }
 .brand { display: flex; align-items: center; gap: 8px; font-family: Georgia, serif; letter-spacing: -.04em; font-size: 27px; font-weight: 700; color: #183e2c; }
-.mark, .welcomeMark { display: grid; place-items: center; color: var(--green); }
-.mark { background: #e2eddd; border-radius: 8px; width: 33px; height: 33px; }
-.mark svg { width: 22px; height: 22px; }
+.mark { width: 34px; height: 34px; object-fit: contain; }
+button.brand { padding: 3px 5px; }
+#homeLabel { font: 13px "Segoe UI", "Microsoft YaHei UI", sans-serif; color: var(--muted); letter-spacing: normal; }
 #docTitle { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-weight: 500; color: #526256; }
 .divider { width: 1px; height: 18px; background: var(--line); flex: none; margin: 0 5px; }
 .flex { flex: 1; }
@@ -42,12 +42,43 @@ input, select, textarea { background: #fff; border: 1px solid #cbd3c9; border-ra
 .tools { background: #e8ede6; border-radius: 8px; padding: 2px; }
 .tools button[aria-pressed="true"] { background: #fff; color: #175438; box-shadow: 0 1px 3px #26372e22; }
 main { flex: 1; min-height: 0; position: relative; background: #e9ede6; overflow: hidden; }
-#empty { height: 100%; display: grid; align-content: center; justify-items: center; padding: 25px; background: radial-gradient(ellipse at 50% 45%, #f7f8f1 0%, #e9eee5 78%); }
-.welcomeMark { width: 66px; height: 66px; border: 1px solid #c4d6c1; background: #edf4e8; border-radius: 18px; margin-bottom: 16px; }
-.welcomeMark svg { width: 35px; height: 35px; stroke-width: 1.25; }
+#empty { height: 100%; overflow: auto; background: radial-gradient(ellipse at 50% 30%, #f8f9f2, #e9eee5); }
+#welcome { min-height: 100%; display: grid; align-content: center; justify-items: center; padding: 25px; text-align: center; }
+.welcomeMark { width: 78px; height: 78px; object-fit: contain; margin-bottom: 18px; }
 h1 { margin: 0; font-size: 26px; font-weight: 600; }
 #empty p { color: var(--muted); margin: 10px 0 24px; }
-#empty button { padding: 10px 21px; }
+#openMain { padding: 10px 21px; }
+#library { width: min(1020px, 100%); margin: auto; padding: clamp(24px, 5vh, 50px) clamp(20px, 4vw, 48px); }
+.libraryHeading { display: flex; align-items: center; justify-content: space-between; margin: 30px 0 8px; }
+.bookTile { min-width: 0; position: relative; }
+#recentBooks { display: grid; grid-template-columns: repeat(auto-fill, minmax(139px, 1fr)); gap: 19px; padding: 8px 0 24px; color: var(--muted); }
+.bookOpen { width: 100%; padding: 4px; display: flex; flex-direction: column; align-items: stretch; gap: 11px; text-align: left; white-space: normal; }
+.bookOpen:hover { background: #dfe8db; }
+.bookDetails { min-width: 0; display: grid; gap: 5px; padding: 1px 2px 4px; color: #26372e; }
+.bookDetails strong, .coverTitle { overflow: hidden; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.bookMeta { font-size: 12px; color: var(--muted); }
+.bookCover { position: relative; isolation: isolate; aspect-ratio: 3 / 4; display: grid; place-items: center; overflow: hidden; width: 100%; border-radius: 3px 7px 7px 3px; padding: 18px 14px 18px 20px; text-align: center; background: var(--binding); color: #fffaeb; box-shadow: 1px 3px 7px #2036262b; }
+.bookCover:not(.illustrated)::before { content:""; position:absolute; inset:9px 9px 9px 13px; border:1px solid #fff7df50; border-radius:1px; z-index:-1; }
+.bookCover:not(.illustrated)::after { content:""; position:absolute; inset:0 auto 0 0; width:8px; background:linear-gradient(90deg,#0004,#fff3 38%,#0002 70%,transparent); }
+.coverTitle { font:600 clamp(16px,1.65vw,21px)/1.45 Georgia,"Microsoft YaHei",serif; -webkit-line-clamp: 5; }
+.bookCover.illustrated { background:#e2e3da; padding: 0; }
+.bookCover img { width:100%; height:100%; position:absolute; inset:0; object-fit:contain; }
+.continuing { background: var(--paper); border: 1px solid #c8d2c3; border-radius: 10px; margin-top: 14px; }
+.continuing .bookOpen { padding: 15px 48px 15px 16px; flex-direction: row; align-items: center; gap: 23px; }
+.continuing .bookCover { width: 108px; flex: none; }
+.continuing .coverTitle { font-size: 15px; }
+.continuing .bookDetails strong { font-size: 20px; }
+.bookPrompt { color:var(--green); font-weight:600; margin-top:7px; }
+.bookRemove, #clearRecent { color: var(--muted); font-size: 12px; }
+.bookTile .bookRemove { position:absolute; top:9px; right:9px; padding:3px 7px; background:var(--paper); box-shadow:0 1px 4px #26372e27; opacity:0; }
+.bookTile:hover .bookRemove, .bookTile:focus-within .bookRemove { opacity:1; }
+@media (hover:none) { .bookTile .bookRemove {opacity:1;} }
+#ebookView { position: absolute; inset: 0; background: #fffefa; overflow: hidden; }
+#toolbar:not(.ebook) .ebookOnly, #toolbar.ebook .pdfOnly { display: none; }
+#chapters { max-width: min(36vw, 390px); }
+.translationToggle { display: inline-flex; align-items: center; justify-content: center; gap: 5px; padding: 4px 9px; border: 1px solid #becdbd; border-radius: 7px; cursor: pointer; white-space: nowrap; }
+.translationToggle:has(:checked) { background: #e0eedf; color: #175438; }
+.translationToggle input { margin: 0; width: 16px; height: 16px; }
 #scroll { position: absolute; inset: 0; overflow: auto; overflow-anchor: none; outline: none; }
 #viewer { padding: 18px 0 8px; min-width: 100%; width: max-content; }
 #viewer.pdfViewer .page { box-shadow: 0 2px 9px #283a2b25; margin: 0 auto 16px; border: 0; box-sizing: content-box; }
@@ -58,7 +89,7 @@ h1 { margin: 0; font-size: 26px; font-weight: 600; }
 .page.hasOcr .textLayer { visibility: hidden; }
 #scroll.regionMode .page, #scroll.regionMode .page * { cursor: crosshair !important; user-select: none !important; touch-action: none; }
 .regionBox { position: absolute; border: 1px solid #337455; background: #61b39033; z-index: 7; pointer-events: none; }
-body.dragging::after { content: "松开以打开 PDF"; position: fixed; inset: 8px; z-index: 20; display: grid; place-items: center; background: #e6eee4df; border: 2px dashed var(--green); border-radius: 12px; pointer-events: none; font-size: 22px; }
+body.dragging::after { content: "松开以打开图书"; position: fixed; inset: 8px; z-index: 20; display: grid; place-items: center; background: #e6eee4df; border: 2px dashed var(--green); border-radius: 12px; pointer-events: none; font-size: 22px; }
 footer { min-height: 29px; padding: 4px 17px; border-top: 1px solid var(--line); background: #f8f9f5; font-size: 12px; color: var(--muted); gap: 7px; }
 .dot { width: 6px; height: 6px; border-radius: 100%; background: #639370; flex: none; }
 #card { position: fixed; width: min(365px, calc(100vw - 20px)); max-height: calc(100vh - 20px); overflow: auto; z-index: 15; border: 1px solid #c4d0c4; border-radius: 12px; background: var(--paper); box-shadow: 0 8px 32px #233b302b; padding: 10px 15px 13px; }

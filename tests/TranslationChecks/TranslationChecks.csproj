@@ -7,5 +7,6 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../../src/ZPdf/TranslationService.cs" Link="TranslationService.cs" />
+    <Compile Include="../../src/ZPdf/ReadingLibrary.cs" Link="ReadingLibrary.cs" />
   </ItemGroup>
 </Project>

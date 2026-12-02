@@ -1,0 +1,11 @@
+epub.js 0.3.93 — FuturePress
+https://www.npmjs.com/package/epubjs/v/0.3.93
+https://github.com/futurepress/epub.js
+
+epubcfi.mjs is derived from src/epubcfi.js. Its relative import points to
+epub-core.mjs. epub-core.mjs is derived from src/utils/core.js and uses the
+browser's native DOMParser for the XML parser fallback. These files provide
+Canonical Fragment Identifiers for saving and restoring EPUB reading positions.
+
+Distributed under the BSD 2-Clause License. The accompanying
+epubjs-LICENSE.txt contains the upstream copyright notice and license terms.

@@ -1,13 +1,15 @@
 {
   "name": "zpdf-reader",
-  "version": "0.1.0",
+  "version": "0.3.2",
   "private": true,
   "type": "module",
   "scripts": {
     "build": "node build.mjs",
-    "test": "node build.mjs && node tests/book.test.mjs"
+    "test": "node build.mjs && node tests/book.test.mjs && node tests/other-books.test.mjs",
+    "test:epub": "node build.mjs && node tests/epub.browser.mjs"
   },
   "dependencies": {
+    "jszip": "3.10.1",
     "pdfjs-dist": "6.5.438"
   }
 }
