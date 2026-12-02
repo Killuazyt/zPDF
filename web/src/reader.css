@@ -51,7 +51,8 @@ h1 { margin: 0; font-size: 26px; font-weight: 600; }
 #scroll { position: absolute; inset: 0; overflow: auto; overflow-anchor: none; outline: none; }
 #viewer { padding: 18px 0 8px; min-width: 100%; width: max-content; }
 #viewer.pdfViewer .page { box-shadow: 0 2px 9px #283a2b25; margin: 0 auto 16px; border: 0; box-sizing: content-box; }
-.textLayer ::selection, .ocrWord::selection { color: transparent; background: #468dc185; }
+.ocrLayer::selection, .ocrLayer span::selection { background: transparent; }
+.textLayer ::selection, .ocrLayer .ocrWord::selection { color: transparent; background: #468dc185; }
 .ocrLayer { position: absolute; inset: 0; transform-origin: top left; z-index: 5; cursor: text; font-family: Arial, "Microsoft YaHei", sans-serif; white-space: pre; }
 .ocrWord { position: absolute; color: transparent; user-select: text; line-height: 1; transform-origin: top left; white-space: pre; }
 .page.hasOcr .textLayer { visibility: hidden; }

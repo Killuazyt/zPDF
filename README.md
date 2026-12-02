@@ -12,7 +12,7 @@ zPDF 是一个 Windows 桌面 PDF 阅读器。可以在英文书里双击选词�
 # 在安装包所在目录运行，第一次信任开发证书时需要管理员权限
 Import-Certificate -FilePath .\zPDF-signing.cer -CertStoreLocation Cert:\LocalMachine\TrustedPeople
 # 日常用户账户
-Add-AppxPackage -Path .\zPDF-0.1.2.0-x64.msix
+Add-AppxPackage -Path .\zPDF-0.1.3.0-x64.msix
 ```
 
 ## 阅读与划词

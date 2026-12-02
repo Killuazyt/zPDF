@@ -164,7 +164,10 @@ public sealed class ReaderWindow : Window
                     break;
                 case "open":
                     var dialog = new OpenFileDialog { Filter = "PDF 文档 (*.pdf)|*.pdf", Title = "打开一本书" };
-                    if (dialog.ShowDialog(this) == true) await OpenAsync(dialog.FileName);
+                    // A native modal dialog starts its own message loop. Let WebView2 return
+                    // from this callback before opening the picker on the WPF dispatcher.
+                    if (await Dispatcher.InvokeAsync(() => dialog.ShowDialog(this)) == true)
+                        await OpenAsync(dialog.FileName);
                     break;
                 case "book/read":
                     result = await ReadBookAsync(payload);
