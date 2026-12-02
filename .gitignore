@@ -1,0 +1,10 @@
+**/bin/
+**/obj/
+web/node_modules/
+web/dist/
+artifacts/
+.vs/
+*.user
+*.pfx
+*.p12
+*.pdf

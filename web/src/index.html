@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; font-src 'self' blob: data:; img-src 'self' blob: data:; connect-src 'self' blob: data:; base-uri 'none'; form-action 'none'">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>zPDF 阅读器</title>
+  <link rel="stylesheet" href="./vendor/pdf_viewer.css">
+  <link rel="stylesheet" href="./reader.css">
+</head>
+<body>
+  <svg xmlns="http://www.w3.org/2000/svg" class="symbols" aria-hidden="true">
+    <symbol id="i-book" viewBox="0 0 24 24"><path d="M3 4.5c3.2-.8 6.2-.5 9 1.7 2.8-2.2 5.8-2.5 9-1.7v14c-3.2-.8-6.2-.5-9 1.7-2.8-2.2-5.8-2.5-9-1.7zM12 6.2v14"/></symbol>
+    <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 7V5h7l2 2h8v3M3 10h19l-3 9H4z"/></symbol>
+    <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M3 7h6m4 0h8M3 17h10m4 0h4"/><circle cx="11" cy="7" r="2"/><circle cx="15" cy="17" r="2"/></symbol>
+    <symbol id="i-left" viewBox="0 0 24 24"><path d="m14 6-6 6 6 6"/></symbol>
+    <symbol id="i-right" viewBox="0 0 24 24"><path d="m10 6 6 6-6 6"/></symbol>
+    <symbol id="i-rotate" viewBox="0 0 24 24"><path d="M19 9a7.5 7.5 0 1 0 0 7M19 4v5h-5"/></symbol>
+    <symbol id="i-scan" viewBox="0 0 24 24"><path d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5m4-6h8m-8 5h6"/></symbol>
+    <symbol id="i-frame" viewBox="0 0 24 24"><path stroke-dasharray="3 3" d="M4 4h16v16H4z"/></symbol>
+    <symbol id="i-type" viewBox="0 0 24 24"><path d="M4 5h16M12 5v14m-4 0h8"/></symbol>
+    <symbol id="i-x" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+    <symbol id="i-translate" viewBox="0 0 24 24"><path d="M3 6h12m-6-3v3m-4 4c2 3 4 5 7 6M13 6c-.8 4.5-4 8-9 11m10 3 4-10 4 10m-6.5-3h5"/></symbol>
+    <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M16 8V3H3v13h5"/></symbol>
+  </svg>
+  <header>
+    <div class="brand"><span class="mark"><svg><use href="#i-book"/></svg></span><span>zPDF</span></div>
+    <span class="divider"></span><span id="docTitle">阅读器</span>
+    <div class="flex"></div>
+    <button id="openTop"><svg><use href="#i-folder"/></svg>打开文件</button>
+    <button id="settingsBtn"><svg><use href="#i-sliders"/></svg>设置</button>
+  </header>
+  <div id="toolbar" class="toolbar" hidden>
+    <div class="group">
+      <button id="prev" class="icon" title="上一页" aria-label="上一页"><svg><use href="#i-left"/></svg></button>
+      <input id="page" type="number" value="1" min="1" aria-label="页码">
+      <span class="muted">/ <span id="pageCount">1</span></span>
+      <button id="next" class="icon" title="下一页" aria-label="下一页"><svg><use href="#i-right"/></svg></button>
+    </div><span class="divider"></span>
+    <div class="group">
+      <button id="zoomOut" class="icon scale" title="缩小" aria-label="缩小">−</button>
+      <select id="scale" aria-label="缩放"><option value="page-width">适合宽度</option><option value="page-fit">适合页面</option><option value=".75">75%</option><option value="1">100%</option><option value="1.25">125%</option><option value="1.5">150%</option><option value="2">200%</option></select>
+      <button id="zoomIn" class="icon scale" title="放大" aria-label="放大">+</button>
+      <button id="rotate" class="icon" title="顺时针旋转" aria-label="顺时针旋转"><svg><use href="#i-rotate"/></svg></button>
+    </div>
+    <div class="flex"></div>
+    <div class="group tools">
+      <button id="selectMode" aria-pressed="true"><svg><use href="#i-type"/></svg>划词</button>
+      <button id="boxMode" aria-pressed="false"><svg><use href="#i-frame"/></svg>框选识别</button>
+    </div>
+    <button id="ocrPage" title="识别当前页并启用连续划词"><svg><use href="#i-scan"/></svg>识别本页</button>
+  </div>
+  <main>
+    <section id="empty" aria-labelledby="welcome">
+      <div class="welcomeMark"><svg><use href="#i-book"/></svg></div>
+      <h1 id="welcome">打开一本 PDF</h1>
+      <p>将书拖到这里，或从电脑中选择文件。</p>
+      <button id="openMain" class="primary"><svg><use href="#i-folder"/></svg>选择 PDF</button>
+    </section>
+    <div id="scroll" tabindex="0" hidden><div id="viewer" class="pdfViewer"></div></div>
+  </main>
+  <footer><span class="dot"></span><span id="status" role="status">本地阅读</span></footer>
+  <section id="card" aria-label="划词翻译" hidden>
+    <div class="cardHeading"><svg><use href="#i-translate"/></svg><strong>划词翻译</strong><span class="flex"></span><button id="closeCard" class="icon" title="关闭" aria-label="关闭翻译"><svg><use href="#i-x"/></svg></button></div>
+    <label for="source">原文</label>
+    <textarea id="source" rows="3" spellcheck="false"></textarea>
+    <div class="translationHead"><label>译文</label><button id="copy" class="icon" title="复制译文" aria-label="复制译文" disabled><svg><use href="#i-copy"/></svg></button></div>
+    <div id="result" aria-live="polite"></div>
+    <div class="cardActions"><button id="cardConfig">翻译设置</button><button id="translate" class="primary"><svg><use href="#i-translate"/></svg>翻译</button></div>
+  </section>
+  <dialog id="settings"><form id="configForm" autocomplete="off">
+    <div class="dialogHeader"><h2>阅读设置</h2><button id="closeSettings" type="button" class="icon" title="关闭" aria-label="关闭设置"><svg><use href="#i-x"/></svg></button></div>
+    <div class="fields">
+      <h3>翻译服务</h3>
+      <label>服务提供方<select id="provider"><option value="compatible">OpenAI 兼容接口</option><option value="aliyun">阿里云机器翻译</option><option value="tencent">腾讯混元翻译</option></select></label>
+      <label id="baseField">API Base URL<input id="baseUrl" type="url" placeholder="https://api.openai.com/v1"></label>
+      <label id="modelField">模型<input id="model" spellcheck="false" placeholder="gpt-4o-mini"></label>
+      <label id="idField" hidden>AccessKey ID<input id="accessKeyId" spellcheck="false"></label>
+      <label><span id="secretLabel">API Key</span><input id="secret" type="password" autocomplete="new-password" spellcheck="false"></label>
+      <label>目标语言<select id="target"><option value="zh">简体中文</option><option value="en">英语</option></select></label>
+      <label class="check"><input type="checkbox" id="auto">选中文字后自动翻译</label>
+      <h3>文字识别</h3>
+      <label>识别语言<select id="ocrLanguage"><option value="auto">自动选择</option><option value="en-US">英语</option><option value="zh-Hans-CN">简体中文</option></select></label>
+      <p id="configMessage" role="status"></p>
+    </div>
+    <div class="dialogActions"><button id="test" type="button">测试已保存配置</button><button type="submit" class="primary">保存设置</button></div>
+  </form></dialog>
+  <script type="module" src="./app.mjs"></script>
+</body>
+</html>

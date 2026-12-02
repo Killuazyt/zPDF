@@ -1,0 +1,100 @@
+:root {
+  font-family: "Segoe UI Variable", "Microsoft YaHei UI", "Segoe UI", sans-serif;
+  color: #26372e;
+  color-scheme: light;
+  --green: #236849;
+  --muted: #68756d;
+  --line: #d6dcd5;
+  --paper: #fcfcf8;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; height: 100dvh; display: flex; flex-direction: column; font-size: 14px; background: var(--paper); }
+svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.65; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+.symbols { position: absolute; width: 0; height: 0; pointer-events: none; }
+header, .toolbar, footer, .group, .cardHeading, .translationHead, .dialogHeader, .dialogActions, .cardActions { display: flex; align-items: center; gap: 10px; }
+header, .toolbar, footer { flex: none; }
+header { height: 61px; padding: 0 22px; border-bottom: 1px solid var(--line); background: var(--paper); }
+.brand { display: flex; align-items: center; gap: 8px; font-family: Georgia, serif; letter-spacing: -.04em; font-size: 27px; font-weight: 700; color: #183e2c; }
+.mark, .welcomeMark { display: grid; place-items: center; color: var(--green); }
+.mark { background: #e2eddd; border-radius: 8px; width: 33px; height: 33px; }
+.mark svg { width: 22px; height: 22px; }
+#docTitle { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-weight: 500; color: #526256; }
+.divider { width: 1px; height: 18px; background: var(--line); flex: none; margin: 0 5px; }
+.flex { flex: 1; }
+.group { gap: 4px; }
+.muted { color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
+button, select, input, textarea { font: inherit; color: inherit; }
+button { cursor: pointer; display: inline-flex; gap: 6px; align-items: center; justify-content: center; border: 1px solid transparent; border-radius: 7px; padding: 7px 10px; background: transparent; white-space: nowrap; }
+button:hover { background: #e8ede6; }
+button:disabled { opacity: .46; cursor: default; }
+button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px solid #3c8466; outline-offset: 1px; }
+button.primary { background: var(--green); color: #fff; border-color: var(--green); }
+button.primary:hover { background: #18553a; }
+button.icon { width: 31px; height: 31px; padding: 5px; }
+.toolbar { min-height: 48px; padding: 5px 15px; background: #f7f8f3; border-bottom: 1px solid var(--line); gap: 7px; }
+.toolbar button { font-size: 13px; }
+.toolbar .scale { font: 21px/1 "Segoe UI", sans-serif; }
+input, select, textarea { background: #fff; border: 1px solid #cbd3c9; border-radius: 6px; padding: 7px 9px; }
+.toolbar select, .toolbar input { height: 29px; font-size: 13px; padding: 3px 5px; }
+#page { width: 48px; text-align: center; appearance: textfield; }
+#page::-webkit-inner-spin-button { appearance: none; }
+.tools { background: #e8ede6; border-radius: 8px; padding: 2px; }
+.tools button[aria-pressed="true"] { background: #fff; color: #175438; box-shadow: 0 1px 3px #26372e22; }
+main { flex: 1; min-height: 0; position: relative; background: #e9ede6; overflow: hidden; }
+#empty { height: 100%; display: grid; align-content: center; justify-items: center; padding: 25px; background: radial-gradient(ellipse at 50% 45%, #f7f8f1 0%, #e9eee5 78%); }
+.welcomeMark { width: 66px; height: 66px; border: 1px solid #c4d6c1; background: #edf4e8; border-radius: 18px; margin-bottom: 16px; }
+.welcomeMark svg { width: 35px; height: 35px; stroke-width: 1.25; }
+h1 { margin: 0; font-size: 26px; font-weight: 600; }
+#empty p { color: var(--muted); margin: 10px 0 24px; }
+#empty button { padding: 10px 21px; }
+#scroll { position: absolute; inset: 0; overflow: auto; overflow-anchor: none; outline: none; }
+#viewer { padding: 18px 0 8px; min-width: 100%; width: max-content; }
+#viewer.pdfViewer .page { box-shadow: 0 2px 9px #283a2b25; margin: 0 auto 16px; border: 0; box-sizing: content-box; }
+.textLayer ::selection, .ocrWord::selection { color: transparent; background: #468dc185; }
+.ocrLayer { position: absolute; inset: 0; transform-origin: top left; z-index: 5; cursor: text; font-family: Arial, "Microsoft YaHei", sans-serif; white-space: pre; }
+.ocrWord { position: absolute; color: transparent; user-select: text; line-height: 1; transform-origin: top left; white-space: pre; }
+.page.hasOcr .textLayer { visibility: hidden; }
+#scroll.regionMode .page, #scroll.regionMode .page * { cursor: crosshair !important; user-select: none !important; touch-action: none; }
+.regionBox { position: absolute; border: 1px solid #337455; background: #61b39033; z-index: 7; pointer-events: none; }
+body.dragging main::after { content: "松开以打开 PDF"; position: absolute; inset: 12px; display: grid; place-items: center; background: #e6eee4ee; border: 2px dashed var(--green); border-radius: 12px; pointer-events: none; font-size: 22px; }
+footer { min-height: 29px; padding: 4px 17px; border-top: 1px solid var(--line); background: #f8f9f5; font-size: 12px; color: var(--muted); gap: 7px; }
+.dot { width: 6px; height: 6px; border-radius: 100%; background: #639370; flex: none; }
+#card { position: fixed; width: min(365px, calc(100vw - 20px)); max-height: calc(100vh - 20px); overflow: auto; z-index: 15; border: 1px solid #c4d0c4; border-radius: 12px; background: var(--paper); box-shadow: 0 8px 32px #233b302b; padding: 10px 15px 13px; }
+#card.compact { width: auto; padding: 0; border: 0; border-radius: 7px; }
+#card.compact > :not(.cardActions), #card.compact #cardConfig { display: none; }
+#card.compact .cardActions { margin: 0; }
+#card.compact #translate { padding: 5px 9px; }
+#translate svg { width: 15px; height: 15px; }
+.cardHeading { color: #29583d; margin-bottom: 10px; }
+.cardHeading strong { font-size: 15px; }
+#card label, .fields > label { font-size: 12px; color: #5f6e62; }
+#source { display: block; width: 100%; margin-top: 4px; resize: vertical; min-height: 46px; max-height: 25vh; line-height: 1.5; font-family: "Segoe UI", "Microsoft YaHei", sans-serif; }
+.translationHead, .dialogHeader, .cardActions, .dialogActions { justify-content: space-between; }
+.translationHead { margin-top: 5px; }
+.translationHead .icon { width: 24px; height: 24px; }
+#result { font-size: 14px; line-height: 1.7; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 25vh; overflow-y: auto; }
+#result:empty { display: none; }
+.cardActions { margin-top: 10px; }
+.cardActions button { font-size: 13px; }
+dialog { width: min(455px, calc(100vw - 30px)); max-height: calc(100dvh - 32px); border: 1px solid var(--line); border-radius: 14px; padding: 0; background: var(--paper); color: inherit; box-shadow: 0 16px 60px #18271b36; }
+dialog::backdrop { background: #29372d55; }
+dialog form { display: flex; flex-direction: column; max-height: calc(100dvh - 35px); }
+.dialogHeader,.dialogActions { padding: 13px 20px; flex: none; }
+.dialogHeader { border-bottom: 1px solid var(--line); }
+h2 { margin: 0; font-size: 19px; }
+.fields { overflow-y: auto; padding: 2px 23px 0; }
+h3 { margin: 15px 0 10px; font-size: 14px; }
+.fields > label { display: block; margin: 8px 0; }
+.fields input:not([type=checkbox]), .fields select { display: block; width: 100%; margin-top: 4px; font-size: 14px; color: #21342a; }
+.fields .check { display: flex; gap: 7px; align-items: center; font-size: 13px; }
+input[type=checkbox] { accent-color: var(--green); }
+#configMessage { font-size: 13px; min-height: 18px; overflow-wrap: anywhere; }
+.dialogActions { border-top: 1px solid var(--line); }
+@media (max-width: 730px) {
+  header { padding: 0 10px; height: 47px; }
+  .toolbar { padding: 4px; gap: 3px; flex-wrap: wrap; }
+  .toolbar .divider { display: none; }
+  .toolbar button { padding: 4px; }
+  .group { gap: 2px; }
+}
