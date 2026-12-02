@@ -58,7 +58,7 @@ h1 { margin: 0; font-size: 26px; font-weight: 600; }
 .page.hasOcr .textLayer { visibility: hidden; }
 #scroll.regionMode .page, #scroll.regionMode .page * { cursor: crosshair !important; user-select: none !important; touch-action: none; }
 .regionBox { position: absolute; border: 1px solid #337455; background: #61b39033; z-index: 7; pointer-events: none; }
-body.dragging main::after { content: "松开以打开 PDF"; position: absolute; inset: 12px; display: grid; place-items: center; background: #e6eee4ee; border: 2px dashed var(--green); border-radius: 12px; pointer-events: none; font-size: 22px; }
+body.dragging::after { content: "松开以打开 PDF"; position: fixed; inset: 8px; z-index: 20; display: grid; place-items: center; background: #e6eee4df; border: 2px dashed var(--green); border-radius: 12px; pointer-events: none; font-size: 22px; }
 footer { min-height: 29px; padding: 4px 17px; border-top: 1px solid var(--line); background: #f8f9f5; font-size: 12px; color: var(--muted); gap: 7px; }
 .dot { width: 6px; height: 6px; border-radius: 100%; background: #639370; flex: none; }
 #card { position: fixed; width: min(365px, calc(100vw - 20px)); max-height: calc(100vh - 20px); overflow: auto; z-index: 15; border: 1px solid #c4d0c4; border-radius: 12px; background: var(--paper); box-shadow: 0 8px 32px #233b302b; padding: 10px 15px 13px; }

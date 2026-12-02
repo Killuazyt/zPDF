@@ -33,14 +33,28 @@ function readPosition() {
   try { return JSON.parse(localStorage.getItem("position/" + book.fingerprint)); }
   catch { return null; }
 }
-function savePosition() {
-  if (!book?.fingerprint || !viewer.pagesCount || !viewer.currentScaleValue || savedPosition) return;
-  try {
-    localStorage.setItem("position/" + book.fingerprint, JSON.stringify({
-      page: current(), zoom: viewer.currentScaleValue, rotation: viewer.pagesRotation,
-    }));
-  } catch { /* Reading works when local storage is unavailable. */ }
+let lastPosition = "";
+let restoreObserver;
+function endRestore() {
+  restoreObserver?.disconnect();
+  restoreObserver = null;
 }
+for (const event of ["pointerdown", "wheel", "keydown"]) {
+  window.addEventListener(event, endRestore, { capture: true, passive: true });
+}
+bus.on("updateviewarea", ({ location }) => {
+  if (!book || savedPosition || restoreObserver || !viewer.currentScaleValue) return;
+  // PDF coordinates survive relayout, window resizing and changes in display DPI.
+  const value = JSON.stringify({
+    page: location.pageNumber, left: location.left, top: location.top,
+    rotation: location.rotation, zoom: viewer.currentScaleValue,
+  });
+  if (value === lastPosition) return;
+  try {
+    localStorage.setItem("position/" + book.fingerprint, value);
+    lastPosition = value;
+  } catch { /* Reading works when local storage is unavailable. */ }
+});
 function closeCard() {
   translationVersion++;
   clearTimeout(pendingTranslate);
@@ -70,15 +84,18 @@ function drawCard(text, rect, review = false) {
   el("result").textContent = "";
   el("source").value = value;
   el("copy").disabled = true;
-  card.classList.toggle("compact", !review && !settings.auto);
+  card.classList.toggle("compact", !review && !autoTranslationEnabled());
   card.hidden = false;
   selectionAnchor = rect;
   positionCard();
-  if (settings.auto) scheduleTranslation();
+  scheduleTranslation();
 }
+const autoTranslationEnabled = () => settings.auto && settings.canTranslate;
 function scheduleTranslation() {
   clearTimeout(pendingTranslate);
-  pendingTranslate = setTimeout(translate, 480);
+  if (autoTranslationEnabled()) pendingTranslate = setTimeout(() => {
+    if (autoTranslationEnabled()) translate();
+  }, 480);
 }
 async function translate() {
   clearTimeout(pendingTranslate);
@@ -106,7 +123,7 @@ el("source").oninput = () => {
   clearTimeout(pendingTranslate);
   el("result").textContent = translated = "";
   el("copy").disabled = true;
-  if (settings.auto && el("source").value.trim()) scheduleTranslation();
+  if (el("source").value.trim()) scheduleTranslation();
 };
 el("translate").onclick = translate;
 el("copy").onclick = async () => {
@@ -133,7 +150,8 @@ scroll.addEventListener("pointerdown", () => { closeCard(); regionVersion++; });
 scroll.addEventListener("scroll", () => { if (!el("card").hidden) closeCard(); }, { passive: true });
 
 async function openBook(info) {
-  savePosition();
+  if (viewer.pagesCount) viewer.update();
+  endRestore();
   const version = ++bookVersion;
   closeCard(); setRegion(false); clearTimeout(pageTimer);
   const previous = loadingTask;
@@ -142,6 +160,7 @@ async function openBook(info) {
   if (previous) previous.destroy().catch(() => {});
   ocrCache = new Map(); ocrRequests = new Map(); autoAttempted = new Set(); forcedOcr = new Set(); quality.clear();
   book = info;
+  lastPosition = "";
   savedPosition = readPosition();
   el("docTitle").textContent = info.name;
   el("docTitle").title = info.name;
@@ -184,12 +203,38 @@ async function openBook(info) {
     if (!readFailed) showFailure(err);
   }
 }
-bus.on("pagesinit", () => {
+bus.on("pagesinit", async () => {
   const position = savedPosition;
+  const page = clamp(Number(position?.page) || 1, 1, viewer.pagesCount);
+  const view = pageView(page), doc = viewer.pdfDocument;
+  if (position && view && !view.pdfPage) {
+    // Until loaded, a later page has the dimensions of the first page.
+    try {
+      const pdfPage = await doc.getPage(page);
+      if (doc !== viewer.pdfDocument) return;
+      if (!view.pdfPage) view.setPdfPage(pdfPage);
+    } catch { if (doc !== viewer.pdfDocument) return; }
+  }
   viewer.pagesRotation = [0, 90, 180, 270].includes(position?.rotation) ? position.rotation : 0;
+  viewer.currentPageNumber = page;
   viewer.currentScaleValue = position?.zoom || "page-width";
-  viewer.currentPageNumber = clamp(Number(position?.page) || 1, 1, viewer.pagesCount);
+  const hasOffset = Number.isFinite(position?.left) && Number.isFinite(position?.top);
+  const restore = () => viewer.scrollPageIntoView({
+    pageNumber: page, allowNegativeOffset: true,
+    destArray: hasOffset ? [null, { name: "XYZ" }, position.left, position.top, null] : null,
+  });
+  restore();
+  if (hasOffset) {
+    // Lazy loading can replace a cover-sized placeholder above the restored page.
+    // Keep the same paragraph pinned through reflow until the reader interacts.
+    const observer = new ResizeObserver(() => {
+      if (restoreObserver === observer) restore();
+    });
+    restoreObserver = observer;
+    observer.observe(el("viewer"));
+  }
   savedPosition = null;
+  viewer.update();
   updatePage(); updateScale();
 });
 function gotoPage(number) {
@@ -203,7 +248,6 @@ function updatePage() {
   refreshStatus();
   clearTimeout(pageTimer);
   pageTimer = setTimeout(considerAutoOcr, 650);
-  savePosition();
 }
 function updateScale() {
   const value = viewer.currentScaleValue;
@@ -218,13 +262,28 @@ function updateScale() {
     if (!custom) select.append(option);
     select.value = value;
   }
-  savePosition();
 }
 bus.on("pagechanging", updatePage);
 bus.on("scalechanging", () => queueMicrotask(updateScale));
 function changeScale(factor) {
   viewer.currentScale = clamp(Math.round(viewer.currentScale * factor * 100) / 100, .2, 5);
 }
+scroll.addEventListener("wheel", event => {
+  if (!event.ctrlKey || !viewer.pagesCount || !event.deltaY) return;
+  event.preventDefault();
+  const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? scroll.clientHeight : 1;
+  const factor = 1.2 ** clamp(-event.deltaY * unit / 100, -3, 3);
+  const next = clamp(viewer.currentScale * factor, .2, 5);
+  const page = event.target.closest?.(".page") || pageView(current())?.div;
+  if (!page || next === viewer.currentScale) return;
+  const before = page.getBoundingClientRect();
+  const x = (event.clientX - before.left) / before.width;
+  const y = (event.clientY - before.top) / before.height;
+  closeCard();
+  viewer.updateScale({ scaleFactor: next / viewer.currentScale, drawingDelay: 120 });
+  const after = page.getBoundingClientRect();
+  scroll.scrollBy(after.left + x * after.width - event.clientX, after.top + y * after.height - event.clientY);
+}, { passive: false });
 el("scale").onchange = e => { viewer.currentScaleValue = e.target.value; };
 el("zoomOut").onclick = () => changeScale(1 / 1.25);
 el("zoomIn").onclick = () => changeScale(1.25);
@@ -235,7 +294,6 @@ el("rotate").onclick = () => {
   // Restore the logical page after PDF.js has laid out the rotated pages.
   viewer.pagesRotation = (viewer.pagesRotation + 90) % 360;
   viewer.scrollPageIntoView({ pageNumber: page });
-  savePosition();
 };
 el("prev").onclick = () => gotoPage(current() - 1);
 el("next").onclick = () => gotoPage(current() + 1);
@@ -435,19 +493,38 @@ scroll.addEventListener("pointerup", async event => {
 });
 
 let dragDepth = 0;
-window.addEventListener("dragenter", e => {
-  if (!e.dataTransfer.types.includes("Files")) return;
-  e.preventDefault(); dragDepth++; document.body.classList.add("dragging");
-});
-window.addEventListener("dragover", e => { if (e.dataTransfer.types.includes("Files")) { e.preventDefault(); e.dataTransfer.dropEffect = "copy"; } });
-window.addEventListener("dragleave", () => { if (--dragDepth <= 0) { dragDepth = 0; document.body.classList.remove("dragging"); } });
-window.addEventListener("drop", e => {
-  e.preventDefault(); dragDepth = 0; document.body.classList.remove("dragging");
-  const file = e.dataTransfer.files[0];
-  if (!file?.name.toLowerCase().endsWith(".pdf")) { say("请选择 PDF 文件"); return; }
+function resetFileDrag() {
+  dragDepth = 0;
+  document.body.classList.remove("dragging");
+}
+function handlesFileDrag(event) {
+  if (!event.dataTransfer?.types.includes("Files")) return false;
+  event.preventDefault();
+  event.stopPropagation();
+  return true;
+}
+// Capture file drops before controls in the page can consume them. Plain
+// text drags still reach their normal target, including the editable source.
+window.addEventListener("dragenter", event => {
+  if (!handlesFileDrag(event)) return;
+  dragDepth++;
+  document.body.classList.add("dragging");
+}, true);
+window.addEventListener("dragover", event => {
+  if (handlesFileDrag(event)) event.dataTransfer.dropEffect = "copy";
+}, true);
+window.addEventListener("dragleave", event => {
+  if (handlesFileDrag(event) && --dragDepth <= 0) resetFileDrag();
+}, true);
+window.addEventListener("dragend", resetFileDrag, true);
+window.addEventListener("drop", event => {
+  if (!handlesFileDrag(event)) return;
+  resetFileDrag();
+  const file = Array.from(event.dataTransfer.files).find(item => item.name.toLowerCase().endsWith(".pdf"));
+  if (!file) { say("请拖入本地 PDF 文件"); return; }
   try { endpoint.postMessageWithAdditionalObjects("drop", [file]); }
   catch { say("当前环境不支持文件拖入，请使用“打开文件”。"); }
-});
+}, true);
 
 onDocument(openBook);
 onError(say);

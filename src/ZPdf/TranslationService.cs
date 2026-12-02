@@ -27,7 +27,10 @@ public sealed class TranslationService
     private readonly ICredentialStore credentials;
     private readonly JsonSerializerOptions json = new(JsonSerializerDefaults.Web);
     private record Profile(string BaseUrl, string Model, string AccessKeyId);
-    private record Preferences(string Provider, string Target, bool Auto, string OcrLanguage, Dictionary<string, Profile> Profiles);
+    // Older files stored the previous default as auto:false. They acquire the new
+    // default until a save records an explicit mode; later manual choices survive upgrades.
+    private record Preferences(string Provider, string Target, string OcrLanguage, Dictionary<string, Profile> Profiles,
+        string TranslationMode = "automatic");
     private Preferences settings;
 
     public TranslationService() : this(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
@@ -38,7 +41,7 @@ public sealed class TranslationService
         this.settingsFile = settingsFile;
         this.http = http;
         this.credentials = credentials;
-        settings = new("compatible", "zh", false, "auto", new());
+        settings = new("compatible", "zh", "auto", new());
         if (File.Exists(settingsFile))
         {
             try
@@ -57,9 +60,10 @@ public sealed class TranslationService
         {
             provider ??= settings.Provider;
             var profile = ReadProfile(provider);
+            bool hasSecret = credentials.Read(CredentialKey(provider, profile)) is not null;
             return new { provider, baseUrl = profile.BaseUrl, model = profile.Model, accessKeyId = profile.AccessKeyId,
-                target = settings.Target, auto = settings.Auto, ocrLanguage = settings.OcrLanguage,
-                hasSecret = credentials.Read(CredentialKey(provider, profile)) is not null };
+                target = settings.Target, auto = settings.TranslationMode != "manual", ocrLanguage = settings.OcrLanguage,
+                hasSecret, canTranslate = hasSecret || IsLocalService(provider, profile) };
         }
     }
 
@@ -78,7 +82,8 @@ public sealed class TranslationService
                 throw new ArgumentException("请检查阿里云 AccessKey ID。");
             var profile = new Profile(baseUrl, model, accessKeyId);
             string target = Language(Field(payload, "target", settings.Target));
-            bool auto = payload.TryGetProperty("auto", out var value) ? value.GetBoolean() : settings.Auto;
+            string mode = settings.TranslationMode;
+            if (payload.TryGetProperty("auto", out var value)) mode = value.GetBoolean() ? "automatic" : "manual";
             string ocrLanguage = Field(payload, "ocrLanguage", settings.OcrLanguage);
             var secret = Field(payload, "secret", "");
             if (Encoding.UTF8.GetByteCount(secret) > 2560 || secret.Any(c => !char.IsAscii(c) || char.IsControl(c) || c == ' '))
@@ -86,7 +91,7 @@ public sealed class TranslationService
             if (provider == "aliyun" && secret.Length != 0 && accessKeyId.Length == 0)
                 throw new ArgumentException("请输入此密钥对应的 AccessKey ID。");
             var profiles = new Dictionary<string, Profile>(settings.Profiles) { [provider] = profile };
-            var updated = new Preferences(provider, target, auto, ocrLanguage, profiles);
+            var updated = new Preferences(provider, target, ocrLanguage, profiles, mode);
             Directory.CreateDirectory(Path.GetDirectoryName(settingsFile)!);
             string temp = settingsFile + "." + Guid.NewGuid().ToString("N") + ".tmp";
             try
@@ -131,6 +136,10 @@ public sealed class TranslationService
         return target;
     }
 
+    private static bool IsLocalService(string provider, Profile profile) =>
+        provider == "compatible" && Uri.TryCreate(profile.BaseUrl, UriKind.Absolute, out var uri)
+            && (uri.Scheme == "http" || uri.Scheme == "https") && uri.IsLoopback;
+
     private static string CredentialKey(string provider, Profile p)
     {
         var scope = provider == "aliyun" ? p.AccessKeyId : p.BaseUrl;
@@ -163,7 +172,7 @@ public sealed class TranslationService
         };
         if (provider == "aliyun" && string.IsNullOrEmpty(profile.AccessKeyId))
             throw new InvalidOperationException("请先在设置中填写阿里云 AccessKey ID。");
-        if (secret is null && !(provider == "compatible" && new Uri(NormalizeBase(profile.BaseUrl)).IsLoopback))
+        if (secret is null && !IsLocalService(provider, profile))
             throw new InvalidOperationException("请先在设置中填写当前服务的 API 密钥。");
         using var request = provider switch
         {

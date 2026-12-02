@@ -8,3 +8,7 @@ artifacts/
 *.pfx
 *.p12
 *.pdf
+.env
+.env.*
+!.env.example
+translation.json

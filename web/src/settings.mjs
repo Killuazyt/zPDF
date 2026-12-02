@@ -1,6 +1,6 @@
 import { rpc } from "./bridge.mjs";
 const el = id => document.getElementById(id);
-export const settings = { provider: "compatible", target: "zh", ocrLanguage: "auto", auto: false };
+export const settings = { provider: "compatible", target: "zh", ocrLanguage: "auto", auto: true, canTranslate: false };
 let changed, profileVersion = 0, original;
 let writing = false;
 const msg = text => { el("configMessage").textContent = text; };
@@ -11,7 +11,7 @@ function paint(s) {
   el("model").value = s.model || "";
   el("target").value = s.target || "zh";
   el("ocrLanguage").value = s.ocrLanguage || "auto";
-  el("auto").checked = !!s.auto;
+  el("manualTranslation").checked = !s.auto;
   el("idField").hidden = s.provider !== "aliyun";
   el("accessKeyId").value = s.accessKeyId || "";
   el("baseField").hidden = s.provider !== "compatible";
@@ -28,13 +28,13 @@ function draft() {
   return {
     provider: el("provider").value, baseUrl: el("baseUrl").value.trim(),
     model: el("model").value.trim(), accessKeyId: el("accessKeyId").value.trim(),
-    secret: el("secret").value, target: el("target").value, auto: el("auto").checked,
+    secret: el("secret").value, target: el("target").value, auto: !el("manualTranslation").checked,
     ocrLanguage: el("ocrLanguage").value,
   };
 }
 async function loadProfile(provider) {
   const version = ++profileVersion;
-  const shared = provider ? { target: el("target").value, auto: el("auto").checked, ocrLanguage: el("ocrLanguage").value } : {};
+  const shared = provider ? { target: el("target").value, auto: !el("manualTranslation").checked, ocrLanguage: el("ocrLanguage").value } : {};
   setBusy(true);
   try {
     const profile = await rpc("settings/get", provider ? { provider } : {});

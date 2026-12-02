@@ -14,7 +14,7 @@ public sealed class ReaderWindow : Window
     private const string Origin = "https://" + Host;
     private const string Home = Origin + "/index.html";
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
-    private readonly WebView2 browser = new();
+    private readonly WebView2 browser = new() { AllowExternalDrop = true };
     private readonly OcrService ocr = new();
     private readonly TranslationService translators = new();
     private readonly CancellationTokenSource lifetime = new();
@@ -146,8 +146,9 @@ public sealed class ReaderWindow : Window
             var req = msg.RootElement;
             if (req.ValueKind == JsonValueKind.String && req.GetString() == "drop")
             {
-                if (e.AdditionalObjects?.FirstOrDefault() is CoreWebView2File file)
-                    await OpenAsync(file.Path);
+                if (e.AdditionalObjects?.FirstOrDefault() is not CoreWebView2File file || string.IsNullOrWhiteSpace(file.Path))
+                    throw new IOException("未收到本地 PDF 文件，请从资源管理器拖入或使用“打开文件”。");
+                await OpenAsync(file.Path);
                 return;
             }
             id = req.GetProperty("id").Clone();
