@@ -15,17 +15,25 @@ namespace ZPdf;
 
 public sealed record OcrRegion(double X, double Y, double Width, double Height);
 
-public sealed class OcrService
+public sealed partial class OcrService
 {
     private const uint StandardEdge = 1800;
     private const uint DetailEdge = 3000;
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     private readonly string cacheRoot;
+    private readonly string correctionRoot;
+    private readonly SemaphoreSlim rasterGate = new(1, 1);
+    private (string Fingerprint, int Page) rasterPage;
+    private readonly Dictionary<uint, GrayPage> rasters = [];
+    private sealed record GrayPage(byte[] Pixels, int Width, int Height);
+    internal int RegionRasterLoads { get; private set; }
 
     public OcrService(string? cacheDirectory = null)
     {
         cacheRoot = cacheDirectory ?? Path.Combine(Environment.GetFolderPath(
             Environment.SpecialFolder.LocalApplicationData), "zPDF", "ocr-cache");
+        correctionRoot = cacheDirectory is null ? Path.Combine(Path.GetDirectoryName(cacheRoot)!, "ocr-corrections")
+            : Path.Combine(cacheRoot, "corrections");
     }
 
     private string PageDirectory(string fingerprint) => Path.Combine(cacheRoot, "v2",
@@ -45,6 +53,14 @@ public sealed class OcrService
     {
         if (page < 1) throw new ArgumentOutOfRangeException(nameof(page));
         var (primary, fallback) = SelectLanguages(language);
+        var corrections = ReadCorrections(fingerprint, page);
+        var raw = await RawCacheAsync(path, fingerprint, page, primary, fallback, ct) ?? corrections?.Base;
+        return raw is { } data ? ApplyCorrections(data, corrections, null) : null;
+    }
+
+    private async Task<JsonElement?> RawCacheAsync(string path, string fingerprint, int page, Language? primary,
+        Language? fallback, CancellationToken ct)
+    {
         if (primary is null) return null;
         var name = page + LanguageSuffix(primary, fallback);
         return await ReadCacheAsync(Path.Combine(PageDirectory(fingerprint), name), ct)
@@ -54,9 +70,9 @@ public sealed class OcrService
     public int[] CachedPages(string path, string fingerprint, string language)
     {
         var (primary, fallback) = SelectLanguages(language);
-        if (primary is null) return [];
+        var pages = CorrectedPages(fingerprint).ToHashSet();
+        if (primary is null) return pages.Order().ToArray();
         var suffix = LanguageSuffix(primary, fallback);
-        var pages = new HashSet<int>();
         foreach (var folder in new[] { PageDirectory(fingerprint), LegacyDirectory(path, fingerprint) })
         {
             if (!Directory.Exists(folder)) continue;
@@ -71,7 +87,17 @@ public sealed class OcrService
         return pages.Order().ToArray();
     }
 
-    public async Task<object> RecognizeAsync(string path, string fingerprint, int page, string language,
+    public async Task<JsonElement> RecognizeAsync(string path, string fingerprint, int page, string language,
+        OcrRegion? region, CancellationToken ct, bool force = false)
+    {
+        if (!force && region is null && await CachedAsync(path, fingerprint, page, language, ct) is { } cached)
+            return cached;
+        var raw = await RecognizeRawAsync(path, fingerprint, page, language, region, ct);
+        var saved = ReadCorrections(fingerprint, page);
+        return ApplyCorrections(raw, saved, region, rawRegion: force && region is not null);
+    }
+
+    private async Task<JsonElement> RecognizeRawAsync(string path, string fingerprint, int page, string language,
         OcrRegion? region, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
@@ -81,23 +107,17 @@ public sealed class OcrService
             throw new InvalidOperationException($"Windows 缺少所选 OCR 语言（{language}）。请在“设置 → 时间和语言 → 语言”中添加该语言及其文字识别功能，然后重新识别。");
         var info = new FileInfo(path);
         var cache = Path.Combine(PageDirectory(fingerprint), page + LanguageSuffix(primary, englishFallback));
-        if (region is null && await ReadCacheAsync(cache, ct) is { } cached)
-            return cached;
-
-        var file = await StorageFile.GetFileFromPathAsync(info.FullName).AsTask(ct);
-        using var source = await file.OpenReadAsync().AsTask(ct);
-        var pdf = await PdfDocument.LoadFromStreamAsync(source).AsTask(ct);
-        if (page > pdf.PageCount) throw new ArgumentOutOfRangeException(nameof(page));
-        using var pdfPage = pdf.GetPage((uint)(page - 1));
-        var pass = await RecognizePageAsync(pdfPage, primary, region, IsEnglish(primary) ? DetailEdge : StandardEdge, ct);
+        Task<(OcrResult Result, uint Width, uint Height, BitmapBounds Crop, int Border)> Pass(Language lang, uint edge)
+            => RecognizePageAsync(info.FullName, fingerprint, page, lang, region, edge, ct);
+        var pass = await Pass(primary, IsEnglish(primary) ? DetailEdge : StandardEdge);
         if (!IsEnglish(primary) && NeedsMoreDetail(pass.Result))
         {
-            var detail = await RecognizePageAsync(pdfPage, primary, region, DetailEdge, ct);
+            var detail = await Pass(primary, DetailEdge);
             if (!string.IsNullOrWhiteSpace(detail.Result.Text)) pass = detail;
         }
         if (englishFallback != null && LooksEnglish(pass.Result.Text))
         {
-            var english = await RecognizePageAsync(pdfPage, englishFallback, region, DetailEdge, ct);
+            var english = await Pass(englishFallback, DetailEdge);
             if (!string.IsNullOrWhiteSpace(english.Result.Text)) pass = english;
         }
 
@@ -123,9 +143,13 @@ public sealed class OcrService
         return heights.Length == 0 || heights[heights.Length / 2] < 18;
     }
 
-    private static async Task<(OcrResult Result, uint Width, uint Height, BitmapBounds Crop, int Border)> RecognizePageAsync(
-        PdfPage pdfPage, Language language, OcrRegion? region, uint longEdge, CancellationToken ct)
+    private static async Task<SoftwareBitmap> RenderPageAsync(string path, int number, uint longEdge, CancellationToken ct)
     {
+        var file = await StorageFile.GetFileFromPathAsync(path).AsTask(ct);
+        using var source = await file.OpenReadAsync().AsTask(ct);
+        var pdf = await PdfDocument.LoadFromStreamAsync(source).AsTask(ct);
+        if (number > pdf.PageCount) throw new ArgumentOutOfRangeException(nameof(number));
+        using var pdfPage = pdf.GetPage((uint)(number - 1));
         using var stream = new InMemoryRandomAccessStream();
         var options = new PdfPageRenderOptions();
         // Setting one edge preserves the visible crop box and intrinsic PDF rotation.
@@ -142,29 +166,58 @@ public sealed class OcrService
         var scale = Math.Min(1, (double)limit / Math.Max(decoder.PixelWidth, decoder.PixelHeight));
         var width = (uint)Math.Max(1, Math.Round(decoder.PixelWidth * scale));
         var height = (uint)Math.Max(1, Math.Round(decoder.PixelHeight * scale));
-        var crop = GetCrop(region, width, height);
         var transform = new BitmapTransform { ScaledWidth = width, ScaledHeight = height };
-        using var fullPage = await decoder.GetSoftwareBitmapAsync(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Ignore,
+        var fullPage = await decoder.GetSoftwareBitmapAsync(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Ignore,
             transform, ExifOrientationMode.IgnoreExifOrientation, ColorManagementMode.DoNotColorManage).AsTask(ct);
         if (fullPage.PixelWidth != width || fullPage.PixelHeight != height)
+        {
+            fullPage.Dispose();
             throw new InvalidOperationException("页面图像尺寸异常，无法定位识别选区。");
-        // Crop the actual scaled pixel rows. The OCR engine and its deskew transform must
-        // operate in this local bitmap's coordinates, including on rotated or zoomed pages.
-        int border = region is null ? 0 : (int)Math.Min(16u, (OcrEngine.MaxImageDimension - Math.Max(crop.Width, crop.Height)) / 2);
-        using var selection = region is null ? null : await Task.Run(() => CropBitmap(fullPage, crop, border, ct), ct);
-        var bitmap = selection ?? fullPage;
+        }
+        return fullPage;
+    }
+
+    private async Task<GrayPage> RegionRasterAsync(string path, string fingerprint, int number, uint edge, CancellationToken ct)
+    {
+        await rasterGate.WaitAsync(ct);
+        try
+        {
+            if (rasterPage != (fingerprint,number))
+            {
+                rasters.Clear(); rasterPage = (fingerprint,number);
+            }
+            if (rasters.TryGetValue(edge, out var previous)) return previous;
+            using var full = await RenderPageAsync(path, number, edge, ct);
+            using var gray = SoftwareBitmap.Convert(full, BitmapPixelFormat.Gray8);
+            var pixels = new byte[checked(gray.PixelWidth * gray.PixelHeight)];
+            gray.CopyToBuffer(pixels.AsBuffer());
+            var raster = new GrayPage(pixels, gray.PixelWidth, gray.PixelHeight);
+            rasters[edge] = raster;
+            RegionRasterLoads++;
+            return raster;
+        }
+        finally { rasterGate.Release(); }
+    }
+
+    private async Task<(OcrResult Result, uint Width, uint Height, BitmapBounds Crop, int Border)> RecognizePageAsync(
+        string path, string fingerprint, int number, Language language, OcrRegion? region, uint edge, CancellationToken ct)
+    {
+        var raster = region is null ? null : await RegionRasterAsync(path, fingerprint, number, edge, ct);
+        using var full = raster is null ? await RenderPageAsync(path, number, edge, ct) : null;
+        uint width = (uint)(raster?.Width ?? full!.PixelWidth), height = (uint)(raster?.Height ?? full!.PixelHeight);
+        var crop = GetCrop(region, width, height);
+        int border = raster is null ? 0 : (int)Math.Min(16u, (OcrEngine.MaxImageDimension - Math.Max(crop.Width, crop.Height)) / 2);
+        using var selection = raster is null ? null : await Task.Run(() => CropBitmap(raster, crop, border, ct), ct);
+        var bitmap = selection ?? full!;
         // Light smoothing at the higher Latin render scale suppresses jagged edges in scanned serif text.
         // Keep fine CJK strokes intact. Only the pixels used by OCR change.
         using var smoothed = IsEnglish(language) ? await Task.Run(() => SmoothGray(bitmap, ct), ct) : null;
         return (await ReadTextAsync(language, smoothed ?? bitmap, ct), width, height, crop, border);
     }
 
-    private static SoftwareBitmap CropBitmap(SoftwareBitmap page, BitmapBounds crop, int border, CancellationToken ct)
+    private static SoftwareBitmap CropBitmap(GrayPage page, BitmapBounds crop, int border, CancellationToken ct)
     {
-        using var gray = SoftwareBitmap.Convert(page, BitmapPixelFormat.Gray8);
         int width = checked((int)crop.Width), height = checked((int)crop.Height);
-        var source = new byte[checked(gray.PixelWidth * gray.PixelHeight)];
-        gray.CopyToBuffer(source.AsBuffer());
         // Tight single-line selections need whitespace for Windows line detection. A synthetic
         // border supplies it without including a single pixel from an adjacent line of print.
         int stride = width + 2 * border;
@@ -174,8 +227,8 @@ public sealed class OcrService
         for (int row = 0; row < height; row++)
         {
             ct.ThrowIfCancellationRequested();
-            int start = ((int)crop.Y + row) * gray.PixelWidth + (int)crop.X;
-            System.Buffer.BlockCopy(source, start, selected, (row + border) * stride + border, width);
+            int start = ((int)crop.Y + row) * page.Width + (int)crop.X;
+            System.Buffer.BlockCopy(page.Pixels, start, selected, (row + border) * stride + border, width);
         }
         return SoftwareBitmap.CreateCopyFromBuffer(selected.AsBuffer(), BitmapPixelFormat.Gray8, stride, rows);
     }
@@ -251,7 +304,9 @@ public sealed class OcrService
         return new BitmapBounds { X = left, Y = top, Width = right - left, Height = bottom - top };
     }
 
-    private sealed record Word(string text, double x, double y, double width, double height);
+    private sealed record Word(string text, double x, double y, double width, double height,
+        [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        string? joinBefore = null);
 
     private static Word MapWord(OcrWord word, BitmapBounds crop, double cos, double sin, int border)
     {
@@ -278,7 +333,7 @@ public sealed class OcrService
     {
         try
         {
-            using var file = File.OpenRead(path);
+            using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
             var data = await JsonSerializer.DeserializeAsync<JsonElement>(file, Json, ct);
             if (data.ValueKind == JsonValueKind.Object &&
                 data.TryGetProperty("width", out var w) && w.TryGetUInt32(out var width) && width > 0 &&

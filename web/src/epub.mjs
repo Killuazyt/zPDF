@@ -217,7 +217,10 @@ export async function openEpub({info, data, container, signal, onFrame = () => {
           onSelection(text,new DOMRect(host.left+rect.left,host.top+rect.top,rect.width,rect.height));
         };
         doc.addEventListener("pointerup", () => setTimeout(report));
-        doc.addEventListener("keyup", report);
+        doc.addEventListener("keyup", event => {
+          if (event.shiftKey || event.key === "Shift" ||
+              ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "a")) report();
+        });
         doc.addEventListener("selectionchange", () => { if (doc.getSelection()?.isCollapsed) report(); });
         doc.addEventListener("click", event => {
           const link = event.target.closest?.("a[data-chapter-link]");

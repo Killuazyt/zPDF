@@ -75,11 +75,14 @@ export function initSettings(onChange) {
     if (writing) return;
     setBusy(true);
     try {
-      await rpc("settings/save", draft());
+      const values = draft();
+      await rpc("settings/save", values);
       const s = await rpc("settings/get");
+      const translationChanged = values.secret.length > 0 ||
+        ["provider", "baseUrl", "accessKeyId", "model", "target", "auto"].some(key => s[key] !== settings[key]);
       Object.assign(settings, s);
       paint(s);
-      changed();
+      changed(translationChanged);
       msg("设置已保存。");
     } catch (err) { msg(err.message); }
     finally { setBusy(false); }

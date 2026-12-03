@@ -22,7 +22,6 @@ public sealed class ReaderWindow : Window
     private readonly ReadingLibrary library = new();
     private readonly CancellationTokenSource lifetime = new();
     private CancellationTokenSource documentLife = new();
-    private CancellationTokenSource? pendingTranslation;
     private Document? document;
     private int openVersion;
     private string? launchPath;
@@ -130,7 +129,6 @@ public sealed class ReaderWindow : Window
         documentLife.Cancel();
         documentLife.Dispose();
         documentLife = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
-        pendingTranslation?.Cancel();
         document?.Stream.Dispose();
         document = null;
     }
@@ -260,7 +258,7 @@ public sealed class ReaderWindow : Window
                     if (!enabled)
                     {
                         selected.TranslationEnabled = false;
-                        pendingTranslation?.Cancel();
+                        translators.CancelSelection();
                     }
                     library.SetTranslation(selected.Fingerprint, enabled);
                     selected.TranslationEnabled = enabled;
@@ -311,20 +309,15 @@ public sealed class ReaderWindow : Window
                     var source = SelectedBook(payload);
                     if (!source.Parsed || !source.TranslationEnabled || !library.IsTranslationEnabled(source.Fingerprint))
                         throw new InvalidOperationException("请先为当前图书启用翻译。");
-                    pendingTranslation?.Cancel();
-                    using (var request = CancellationTokenSource.CreateLinkedTokenSource(documentLife.Token))
-                    {
-                        pendingTranslation = request;
-                        try
-                        {
-                            var translation = await translators.TranslateAsync(Value(payload, "text") ?? "", Value(payload, "target"), request.Token);
-                            request.Token.ThrowIfCancellationRequested();
-                            result = new { text = translation };
-                        }
-                        finally { if (ReferenceEquals(pendingTranslation, request)) pendingTranslation = null; }
-                    }
+                    var translation = await translators.TranslateSelectionAsync(Value(payload, "text") ?? "",
+                        Value(payload, "target"), documentLife.Token);
+                    if (document != source || !source.TranslationEnabled || !library.IsTranslationEnabled(source.Fingerprint))
+                        throw new OperationCanceledException();
+                    result = new { text = translation };
                     break;
                 case "ocr/cached-pages":
+                case "ocr/corrected-pages":
+                case "ocr/correct":
                 case "ocr/cached":
                 case "ocr/region":
                 case "ocr":
@@ -336,11 +329,16 @@ public sealed class ReaderWindow : Window
                     var language = Value(payload, "language") ?? "auto";
                     result = method switch
                     {
+                        "ocr/corrected-pages" => ocr.CorrectedPages(book.Fingerprint),
+                        "ocr/correct" => await ocr.CorrectAsync(book.Path, book.Fingerprint, payload.GetProperty("page").GetInt32(),
+                            language, payload.GetProperty("edits").Deserialize<OcrEdit[]>(Json) ?? [],
+                            payload.GetProperty("expectedRevision").GetInt32(), documentLife.Token),
                         "ocr/cached-pages" => ocr.CachedPages(book.Path, book.Fingerprint, language),
                         "ocr/cached" => await ocr.CachedAsync(book.Path, book.Fingerprint,
                             payload.GetProperty("page").GetInt32(), language, documentLife.Token),
                         _ => await ocr.RecognizeAsync(book.Path, book.Fingerprint, payload.GetProperty("page").GetInt32(),
-                            language, region, documentLife.Token)
+                            language, region, documentLife.Token,
+                            payload.TryGetProperty("force", out var force) && force.GetBoolean())
                     };
                     break;
                 default:

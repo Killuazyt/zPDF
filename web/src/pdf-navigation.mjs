@@ -1,4 +1,5 @@
 import { rpc } from "./bridge.mjs";
+import { wordSeparator } from "./ocr-text.mjs";
 
 export function nativePageText(content) {
   let text = "";
@@ -20,8 +21,7 @@ export function ocrPageText(data) {
     let last = "";
     for (const item of line.words) {
       if (!item.text) continue;
-      if (last && !/^[,.;:!?，。；：、！？)\]”’\s]/u.test(item.text) &&
-          !(/[\p{Script=Han}，。；：、！？]$/u.test(last) && /^\p{Script=Han}/u.test(item.text))) text += " ";
+      text += wordSeparator(last, item);
       const start = text.length;
       text += item.text;
       parts.push({start,end:text.length,item});
@@ -70,7 +70,7 @@ export function createPdfSearch(doc, fingerprint, language) {
       try { ocr = await rpc("ocr/cached",query(page)); } catch { /* Try native text below. */ }
     }
     if (!ocr && forceOcr) ocr = await rpc("ocr",query(page));
-    if (ocr?.lines?.some(line => line.words.some(w => w.text))) {
+    if (ocr?.revision || ocr?.lines?.some(line => line.words.some(w => w.text))) {
       cached.add(page); missing.delete(page); unreadable.delete(page);
       return {...ocrPageText(ocr),ocr};
     }

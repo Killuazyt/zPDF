@@ -9,6 +9,8 @@ import { initAnnotations } from "./annotations.mjs";
 import { initNavigation } from "./navigation.mjs";
 import { regionForDrag, selectedLines } from "./ocr-region.mjs";
 import { bindOcrSelection } from "./ocr-selection.mjs";
+import { correctionRows, joinOcrWords, wordSeparator } from "./ocr-text.mjs";
+import { initCorrectionEditor } from "./ocr-correction.mjs";
 
 const el = id => document.getElementById(id);
 const scroll = el("scroll");
@@ -24,8 +26,11 @@ const viewer = new PDFViewer({
 let book, loadingTask, bookVersion = 0, regionMode = false;
 let ocrCache = new Map(), ocrRequests = new Map(), autoAttempted = new Set();
 let forcedOcr = new Set();
+let correctedPages = new Set(), correctionContext;
+const layerData = new WeakMap(), wordData = new WeakMap();
 let pageTimer, regionDrag, pendingTranslate, translationVersion = 0;
 let regionVersion = 0, translated = "", savedPosition, selectionAnchor;
+let cardSelection = "";
 let ebook, bookAbort, chapterLocation, lastLabel = "", parsed = false;
 const quality = new Map();
 const measure = document.createElement("canvas").getContext("2d");
@@ -40,6 +45,22 @@ bindOcrSelection(el("viewer"), () => regionMode);
 const readerContext = { viewer, bus, say, getBook: () => book, getEbook: () => ebook };
 const annotations = initAnnotations({ ...readerContext, getLocation: () => chapterLocation });
 const nav = initNavigation({ ...readerContext, getLanguage: () => settings.ocrLanguage });
+const correctionChannel = new BroadcastChannel("zpdf-ocr-changes");
+const correctionEditor = initCorrectionEditor({
+  getPageImage: n => ({canvas: pageView(n)?.div.querySelector(".canvasWrapper canvas"), rotation:viewer.pagesRotation}),
+  isCurrent: s => book?.fingerprint === s.fingerprint && bookVersion === s.version && s.language === settings.ocrLanguage,
+  onSaved: acceptCorrection,
+});
+el("correctOcr").onclick = () => {
+  if (!correctionContext) return;
+  const row = correctionContext.rows[0];
+  // Carry a translation-card edit into the editor only when its source covers
+  // precisely this full anchored fragment (a selected part of a word may not).
+  const source = el("source").value;
+  const draft = correctionContext.rows.length === 1 && source !== cardSelection && normalizeText(row.text) === cardSelection
+    ? [source] : undefined;
+  correctionEditor.open(correctionContext, draft);
+};
 
 function progress(label) {
   if (!parsed || !label || !book || label === lastLabel) return;
@@ -77,6 +98,7 @@ bus.on("updateviewarea", ({ location }) => {
   } catch { /* Reading works when local storage is unavailable. */ }
 });
 function closeCard() {
+  correctionContext = null;
   translationVersion++;
   clearTimeout(pendingTranslate);
   translated = "";
@@ -97,12 +119,20 @@ function positionCard() {
   card.style.left = left + "px";
   card.style.top = top + "px";
 }
-function drawCard(text, rect, review = false) {
-  if (!book || (!book.translationEnabled && !review)) return;
+function drawCard(text, rect, review = false, correction = null) {
+  if (!book || (!book.translationEnabled && !review && !correction)) return;
   const value = normalizeText(text);
   if (!value) return;
+  // Shift releases and mouseup may both report an unchanged selection. Keep
+  // the visible answer (and any edited source) when its anchors haven't moved.
+  if (!review && value === cardSelection && selectionAnchor &&
+      rect.left === selectionAnchor.left && rect.top === selectionAnchor.top &&
+      rect.right === selectionAnchor.right && rect.bottom === selectionAnchor.bottom) return;
   closeCard();
+  cardSelection = value;
   const card = el("card");
+  correctionContext = correction;
+  el("correctOcr").hidden = !correction;
   el("result").textContent = "";
   el("source").value = value;
   el("copy").disabled = true;
@@ -110,7 +140,7 @@ function drawCard(text, rect, review = false) {
   el("cardTitle").textContent = enabled ? "划词翻译" : "识别原文";
   el("translationHead").hidden = el("translate").hidden = el("cardConfig").hidden = !enabled;
   el("copySource").hidden = !review;
-  card.classList.toggle("compact", enabled && !review && !autoTranslationEnabled());
+  card.classList.toggle("compact", !review && ((!enabled && correction) || (enabled && !autoTranslationEnabled())));
   card.hidden = false;
   selectionAnchor = rect;
   positionCard();
@@ -202,7 +232,23 @@ function activeSelection() {
   if (!el("viewer").contains(range.startContainer) || !el("viewer").contains(range.endContainer)) return;
   const rects = range.getClientRects();
   const rect = Array.from(rects).reverse().find(r => r.width > 0 && r.top < innerHeight && r.bottom > 0);
-  if (rect) drawCard(ocrSelection(range) ?? selection.toString(), rect);
+  if (rect) drawCard(ocrSelection(range) ?? selection.toString(), rect, false, correctionFromRange(range));
+}
+function correctionFromRange(range) {
+  const layer = range.startContainer.parentElement?.closest(".ocrLayer");
+  if (!layer?.contains(range.endContainer) || !layerData.has(layer)) return null;
+  const lines = [...layer.children].map(row => [...row.querySelectorAll(".ocrWord")].filter(span => {
+    const node = span.firstChild;
+    if (node === range.startContainer && range.startOffset === node.length) return false;
+    if (node === range.endContainer && range.endOffset === 0) return false;
+    return range.intersectsNode(node);
+  }).map(span => wordData.get(span))).filter(words => words.length);
+  return correctionFor(Number(layer.closest(".page").dataset.pageNumber), layerData.get(layer), lines);
+}
+function correctionFor(page, data, lines) {
+  const rows = correctionRows(data, lines);
+  return rows.length ? { fingerprint: book.fingerprint, page, version: bookVersion, language: settings.ocrLanguage,
+    revision: data.revision ?? 0, rows } : null;
 }
 function ocrSelection(range) {
   const layer = range.startContainer.parentElement?.closest(".ocrLayer");
@@ -222,6 +268,8 @@ scroll.addEventListener("pointerdown", () => { closeCard(); regionVersion++; });
 scroll.addEventListener("scroll", () => { if (!el("card").hidden) closeCard(); }, { passive: true });
 
 function releaseView() {
+  correctionEditor.close();
+  correctedPages = new Set();
   nav.reset();
   if (viewer.pagesCount) viewer.update();
   endRestore();
@@ -373,6 +421,14 @@ async function openBook(info) {
     el("pageCount").textContent = doc.numPages;
     el("page").max = String(doc.numPages);
     viewer.setDocument(doc);
+    rpc("ocr/corrected-pages", { fingerprint: info.fingerprint }).then(pages => {
+      if (version !== bookVersion) return;
+      for (const page of pages) correctedPages.add(page);
+      for (const canvas of el("viewer").querySelectorAll(".page canvas")) {
+        const page = Number(canvas.closest(".page").dataset.pageNumber);
+        if (correctedPages.has(page)) performPageOcr(page);
+      }
+    }).catch(err => { if (version === bookVersion) say("无法读取纠错记录：" + failure(err)); });
     annotations.open(info);
     const stored = await rpc("book/parsed", { fingerprint: info.fingerprint, title: info.name, position: "第 " + (savedPosition?.page || current() || 1) + " 页" });
     if (version === bookVersion) {
@@ -491,6 +547,7 @@ el("next").onclick = () => gotoPage(current() + 1);
 el("page").onchange = e => gotoPage(Number(e.target.value));
 el("page").onkeydown = e => { if (e.key === "Enter") { gotoPage(Number(e.target.value)); scroll.focus(); } };
 document.addEventListener("keydown", e => {
+  if (el("ocrCorrection").open) return;
   if (e.key === "Escape") { closeCard(); setRegion(false); return; }
   if (document.querySelector("dialog[open]") || e.defaultPrevented) return;
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "o") { e.preventDefault(); el("openTop").click(); return; }
@@ -504,6 +561,7 @@ document.addEventListener("keydown", e => {
 function refreshStatus() {
   if (!viewer.pagesCount) return;
   const key = ocrKey(current());
+  el("ocrPageLabel").textContent = ocrCache.has(key) ? "重新识别本页" : "识别本页";
   if (regionMode) say("拖动鼠标，框住要识别的文字（Esc 退出）");
   else if (ocrRequests.has(key)) say("正在识别第 " + current() + " 页…");
   else if (ocrCache.has(key)) say("第 " + current() + " 页 · 本地识别完成，可拖选文字");
@@ -525,28 +583,16 @@ bus.on("textlayerrendered", ({ pageNumber }) => {
 });
 bus.on("pagerendered", ({ pageNumber, error }) => {
   mountOcr(pageNumber);
+  if (correctedPages.has(pageNumber) && !ocrCache.has(ocrKey(pageNumber))) performPageOcr(pageNumber);
   if (error && pageNumber === current()) say("页图渲染失败：" + failure(error));
 });
 function considerAutoOcr() {
   if (book?.format !== "pdf" || regionMode) return;
   const key = ocrKey(current());
-  if (quality.get(current()) !== false && !forcedOcr.has(key)) return;
+  if (quality.get(current()) !== false && !forcedOcr.has(key) && !correctedPages.has(current())) return;
   if (autoAttempted.has(key) || ocrCache.has(key)) return;
   autoAttempted.add(key);
   performPageOcr(current());
-}
-function joinWords(words) {
-  let value = "";
-  for (const word of words) {
-    if (value && needsSpace(value, word.text)) value += " ";
-    value += word.text;
-  }
-  return value;
-}
-function needsSpace(left, right) {
-  if (!left || !right || /^\s|^[,.;:!?，。；：、！？)\]”’]/u.test(right)) return false;
-  if (/[\p{Script=Han}，。；：、！？]$/u.test(left) && /^\p{Script=Han}/u.test(right)) return false;
-  return !/[\s([“‘]$/u.test(left);
 }
 function mountOcr(n) {
   const view = pageView(n);
@@ -559,10 +605,11 @@ function mountOcr(n) {
     return;
   }
   const w = view.div.clientWidth, h = view.div.clientHeight, rot = viewer.pagesRotation;
-  if (old && old.dataset.key === [w, h, rot, settings.ocrLanguage].join("/")) return;
+  if (old && layerData.get(old) === result && old.dataset.key === [w, h, rot, settings.ocrLanguage].join("/")) return;
   old?.remove();
   const layer = document.createElement("div");
   layer.className = "ocrLayer";
+  layerData.set(layer, result);
   layer.dataset.key = [w, h, rot, settings.ocrLanguage].join("/");
   const baseW = rot % 180 ? h : w, baseH = rot % 180 ? w : h;
   layer.style.width = baseW + "px"; layer.style.height = baseH + "px";
@@ -584,16 +631,18 @@ function mountOcr(n) {
     let previous = "";
     let previousRight = left;
     for (const word of words) {
-      if (needsSpace(previous, word.text)) {
+      const separator = wordSeparator(previous, word);
+      if (separator) {
         const gap = document.createElement("span");
         gap.className = "ocrGap";
-        gap.textContent = " ";
+        gap.textContent = separator;
         Object.assign(gap.style, { position: "absolute", left: (previousRight - left) * sx + "px",
           top: "0", width: Math.max(0, word.x - previousRight) * sx + "px", height: "100%" });
         row.append(gap);
       }
       const span = document.createElement("span");
       span.className = "ocrWord"; span.textContent = word.text;
+      wordData.set(span, word);
       const size = Math.max(1, word.height * sy);
       measure.font = size + 'px Arial, "Microsoft YaHei", sans-serif';
       const natural = Math.max(.1, measure.measureText(word.text).width);
@@ -607,34 +656,80 @@ function mountOcr(n) {
   view.div.append(layer);
   view.div.classList.add("hasOcr");
 }
-async function performPageOcr(n) {
+function keepPage(key, data) {
+  ocrCache.set(key, data);
+  if (ocrCache.size > 24) {
+    const oldest = ocrCache.keys().next().value;
+    ocrCache.delete(oldest);
+    autoAttempted.delete(oldest);
+  }
+}
+function forgetPage(n) {
+  for (const map of [ocrCache, ocrRequests, autoAttempted]) {
+    for (const key of map.keys()) if (key.startsWith(n + "/")) map.delete(key);
+  }
+}
+function acceptCorrection(s, data, rows, showCard) {
+  correctionChannel.postMessage({ fingerprint:s.fingerprint, page:s.page, corrected:true });
+  if (book?.fingerprint !== s.fingerprint) return;
+  correctedPages.add(s.page);
+  forgetPage(s.page);
+  keepPage(s.page + "/" + s.language, data);
+  if (s.language === settings.ocrLanguage) mountOcr(s.page);
+  else performPageOcr(s.page);
+  nav.invalidateOcr();
+  if (!showCard) return;
+  getSelection()?.removeAllRanges();
+  const remaining = rows.filter(r => r.text);
+  const anchor = s.anchor ?? selectionAnchor;
+  if (remaining.length && anchor) {
+    drawCard(remaining.map(r => r.text).join("\n"), anchor, true,
+      {...s, rows:remaining, revision:data.revision ?? 0});
+  } else closeCard();
+  say("纠正已保存，本页划词和搜索已更新。");
+}
+correctionChannel.onmessage = ({data}) => {
+  if (data.fingerprint !== book?.fingerprint || !Number.isSafeInteger(data.page)) return;
+  if (data.corrected) correctedPages.add(data.page);
+  forgetPage(data.page);
+  const view = pageView(data.page);
+  if (view?.div.querySelector("canvas")) performPageOcr(data.page);
+  nav.invalidateOcr();
+};
+async function performPageOcr(n, force = false) {
   const key = ocrKey(n);
-  if (ocrRequests.has(key)) return;
-  if (ocrCache.has(key)) { mountOcr(n); refreshStatus(); return; }
+  if (ocrRequests.has(key) && (!force || ocrRequests.get(key).force)) return;
+  if (!force && ocrCache.has(key)) { mountOcr(n); refreshStatus(); return; }
   const requests = ocrRequests, version = bookVersion;
-  requests.set(key, true);
+  const params = { page:n, fingerprint:book.fingerprint, language:settings.ocrLanguage, force };
+  requests.set(key, params);
   refreshStatus();
   try {
-    const data = await rpc("ocr", { page: n, fingerprint: book.fingerprint, language: settings.ocrLanguage });
-    if (version !== bookVersion) return;
-    if (!data.width || !data.height || !data.lines?.some(line => line.words.some(word => word.text?.trim()))) {
+    const effective = !force && correctedPages.has(n) ? await rpc("ocr/cached", params) : null;
+    const data = effective ?? await rpc("ocr", params);
+    if (version !== bookVersion || requests.get(key) !== params) return;
+    if (!data.width || !data.height || (!data.revision && !data.lines?.some(line => line.words.some(word => word.text?.trim())))) {
+      if (force) {
+        ocrCache.delete(key); mountOcr(n); nav.invalidateOcr();
+        correctionChannel.postMessage({ fingerprint:params.fingerprint, page:n });
+      }
       throw new Error("未识别到文字，可以改用框选识别或调整识别语言。");
     }
-    ocrCache.set(key, data);
-    if (ocrCache.size > 24) {
-      const oldest = ocrCache.keys().next().value;
-      ocrCache.delete(oldest);
-      autoAttempted.delete(oldest);
+    keepPage(key, data);
+    if (force) {
+      nav.invalidateOcr();
+      correctionChannel.postMessage({ fingerprint:params.fingerprint, page:n });
     }
     mountOcr(n); requests.delete(key);
     if (n === current()) refreshStatus();
   } catch (err) {
-    if (version === bookVersion && n === current()) say(failure(err));
-  } finally { requests.delete(key); }
+    if (version === bookVersion && n === current() && requests.get(key) === params) say(failure(err));
+  } finally { if (requests.get(key) === params) requests.delete(key); }
 }
 el("ocrPage").onclick = () => {
+  closeCard();
   forcedOcr.add(ocrKey(current()));
-  performPageOcr(current());
+  performPageOcr(current(), true);
 };
 
 function setRegion(enabled) {
@@ -689,9 +784,18 @@ scroll.addEventListener("pointerup", async event => {
   try {
     const result = await rpc("ocr/region", { page: Number(page.dataset.pageNumber), fingerprint: book.fingerprint, language: settings.ocrLanguage, region });
     if (version !== regionVersion || documentVersion !== bookVersion) return;
-    const text = selectedLines(result, region).map(joinWords).join("\n");
-    if (!text.trim()) { say("框选区域中未识别到文字"); return; }
-    drawCard(text, { left: event.clientX, top: event.clientY, bottom: event.clientY }, true);
+    const selected = selectedLines(result, region);
+    const text = selected.map(joinOcrWords).join("\n");
+    const pageNumber = Number(page.dataset.pageNumber);
+    const context = correctionFor(pageNumber, result, selected);
+    const anchor = { left:event.clientX, top:event.clientY, bottom:event.clientY };
+    if (!context) {
+      say("框选区域中未识别到文字，可填写选区原文。");
+      correctionEditor.open({ fingerprint:book.fingerprint, page:pageNumber, version:bookVersion, anchor,
+        language:settings.ocrLanguage, revision:result.revision ?? 0, rows:[{region, text:""}] });
+      return;
+    }
+    drawCard(text, anchor, true, context);
     say("区域识别完成");
   } catch (err) {
     if (version === regionVersion) say(failure(err));
@@ -737,7 +841,8 @@ bindFileDrops(window);
 
 onDocument(openBook);
 onError(say);
-initSettings(() => {
+initSettings(translationChanged => {
+  if (translationChanged) closeCard();
   for (const div of el("viewer").querySelectorAll(".page.hasOcr")) mountOcr(Number(div.dataset.pageNumber));
   refreshStatus(); considerAutoOcr();
 });

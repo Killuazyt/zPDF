@@ -133,6 +133,49 @@ try
     Check(requestCount == 1, "first request delivered once");
     Console.WriteLine("Translation checks passed: provider contracts, ACS3 signature, preferences, credential isolation, validation, errors and cancellation.");
 
+    // Repeated UI events, including a manual click while auto translation is
+    // pending, must share the provider call. Never use a real API here.
+    var selectionCalls = 0;
+    var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    handler.Reply = async (_, ct) =>
+    {
+        selectionCalls++;
+        await release.Task.WaitAsync(ct);
+        return Response(okJson);
+    };
+    var firstSelection = service.TranslateSelectionAsync("Hello", "zh", default);
+    var duplicate = service.TranslateSelectionAsync("  Hello  ", "zh", default);
+    Check(selectionCalls == 1 && firstSelection == duplicate, "identical pending selections coalesce");
+    release.SetResult();
+    await Task.WhenAll(firstSelection, duplicate);
+    await service.TranslateSelectionAsync("Hello", "zh", default);
+    Check(selectionCalls == 1, "completed selection cache hit");
+    await service.TestAsync(default);
+    Check(selectionCalls == 2, "connection test still makes a real request");
+    await service.TranslateSelectionAsync("Hello", "en", default);
+    Save(new { provider = "compatible", baseUrl = "https://translation.example/v1", model = "another-model" });
+    await service.TranslateSelectionAsync("Hello", "en", default);
+    Save(new { provider = "compatible", baseUrl = "https://translation.example/v1", secret = "rotated-test-key" });
+    await service.TranslateSelectionAsync("Hello", "en", default);
+    Save(new { provider = "compatible", baseUrl = "http://127.0.0.1:12345/v1" });
+    await service.TranslateSelectionAsync("Hello", "en", default);
+    Check(selectionCalls == 6, "target, model, credential and endpoint partition the cache");
+
+    release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    var revoked = service.TranslateSelectionAsync("queued", "zh", default);
+    service.CancelSelection();
+    await Expect<OperationCanceledException>(() => revoked, "permission revoked while pending");
+    release.SetResult();
+    await service.TranslateSelectionAsync("queued", "zh", default);
+    Check(selectionCalls == 8, "canceled selections do not enter cache");
+    handler.Reply = (_, _) => { selectionCalls++; return Task.FromResult(new HttpResponseMessage(HttpStatusCode.TooManyRequests)); };
+    await Expect<InvalidOperationException>(() => service.TranslateSelectionAsync("retry", "zh", default), "transient rejection");
+    handler.Reply = (_, _) => { selectionCalls++; return Task.FromResult(Response(okJson)); };
+    await service.TranslateSelectionAsync("retry", "zh", default);
+    await service.TranslateSelectionAsync("retry", "zh", default);
+    Check(selectionCalls == 10, "provider errors can be retried; successful retry cached");
+    Console.WriteLine("Selection checks passed: request sharing, result reuse, configuration isolation, live probes, cancellation and retry.");
+
     var libraryFile = Path.Combine(directory.FullName, "library.json");
     var books = new ReadingLibrary(libraryFile);
     var secondWindow = new ReadingLibrary(libraryFile);

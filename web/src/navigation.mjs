@@ -336,5 +336,9 @@ export function initNavigation({viewer,bus,getEbook,getBook,getLanguage,say}) {
     } catch(e) { if (id===jumpId) say("无法定位："+e.message); }
   }
   reset();
-  return {reset,close,bindFrame};
+  function invalidateOcr() {
+    searchSource = null;
+    if (!panel.hidden && tab === "search" && input.value.trim()) launch(false);
+  }
+  return {reset,close,bindFrame,invalidateOcr};
 }

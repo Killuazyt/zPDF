@@ -121,6 +121,11 @@ footer { min-height: 29px; padding: 4px 17px; border-top: 1px solid var(--line);
 #result:empty { display: none; }
 .cardActions { margin-top: 10px; }
 .cardActions button { font-size: 13px; }
+.cardActions { flex-wrap: wrap; }
+#correctionRows label { display:block; margin:12px 0; color:var(--muted); }
+#correctionRows input { display:block; width:100%; margin-top:4px; color:#21342a; }
+.correctionPreview { display:block; max-width:100%; max-height:65px; margin:5px 0 8px; background:white; }
+#correctionStatus { color:var(--muted); font-size:13px; }
 dialog { width: min(455px, calc(100vw - 30px)); max-height: calc(100dvh - 32px); border: 1px solid var(--line); border-radius: 14px; padding: 0; background: var(--paper); color: inherit; box-shadow: 0 16px 60px #18271b36; }
 dialog::backdrop { background: #29372d55; }
 dialog form { display: flex; flex-direction: column; max-height: calc(100dvh - 35px); }

@@ -32,6 +32,19 @@ public sealed class TranslationService
     private record Preferences(string Provider, string Target, string OcrLanguage, Dictionary<string, Profile> Profiles,
         string TranslationMode = "automatic");
     private Preferences settings;
+    private sealed record SelectionKey(string Provider, Profile Profile, string Target, string Text, string CredentialHash);
+    private sealed record RecentTranslation(SelectionKey Key, string Value);
+    private sealed class PendingSelection(SelectionKey key, CancellationToken owner)
+    {
+        public SelectionKey Key { get; } = key;
+        public CancellationToken Owner { get; } = owner;
+        public CancellationTokenSource Stop { get; } = CancellationTokenSource.CreateLinkedTokenSource(owner);
+        public Task<string> Reply { get; set; } = null!;
+    }
+    private PendingSelection? pending;
+    private readonly LinkedList<RecentTranslation> recent = new();
+    private int recentCharacters;
+    private const int MaxRecentEntries = 128, MaxRecentCharacters = 256 * 1024;
 
     public TranslationService() : this(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
         "zPDF", "translation.json"), SharedHttp, new WindowsCredentialStore()) { }
@@ -99,6 +112,8 @@ public sealed class TranslationService
                 File.WriteAllText(temp, JsonSerializer.Serialize(updated, json));
                 if (secret.Length > 0) credentials.Write(CredentialKey(provider, profile), secret);
                 File.Move(temp, settingsFile, true);
+                if (provider != settings.Provider || profile != previous || target != settings.Target || secret.Length > 0)
+                    CancelSelection();
                 settings = updated;
             }
             finally { File.Delete(temp); }
@@ -148,32 +163,110 @@ public sealed class TranslationService
 
     public Task<string> TestAsync(CancellationToken ct) => TranslateAsync("Hello", null, ct);
 
+    public void CancelSelection()
+    {
+        lock (gate)
+        {
+            var old = pending;
+            pending = null;
+            old?.Stop.Cancel();
+        }
+    }
+
+    // Called after the host's per-document permission check. Connection tests always
+    // use TranslateAsync directly so each test exercises the configured endpoint.
+    public Task<string> TranslateSelectionAsync(string text, string? target, CancellationToken documentToken)
+    {
+        lock (gate)
+        {
+            documentToken.ThrowIfCancellationRequested();
+            var (key, secret) = ResolveRequest(text, target);
+            if (pending is { } active && active.Owner == documentToken && active.Key == key)
+                return active.Reply;
+            CancelSelection();
+            for (var node = recent.First; node != null; node = node.Next)
+            {
+                if (node.Value.Key != key) continue;
+                recent.Remove(node);
+                recent.AddFirst(node);
+                return Task.FromResult(node.Value.Value);
+            }
+            var request = new PendingSelection(key, documentToken);
+            pending = request;
+            request.Reply = FetchSelectionAsync(request, secret);
+            return request.Reply;
+        }
+    }
+
+    private async Task<string> FetchSelectionAsync(PendingSelection request, string? secret)
+    {
+        try
+        {
+            var value = await SendAsync(request.Key, secret, request.Stop.Token).ConfigureAwait(false);
+            lock (gate)
+            {
+                request.Stop.Token.ThrowIfCancellationRequested();
+                int size = request.Key.Text.Length + value.Length;
+                if (size <= MaxRecentCharacters)
+                {
+                    recent.AddFirst(new RecentTranslation(request.Key, value));
+                    recentCharacters += size;
+                    while (recent.Count > MaxRecentEntries || recentCharacters > MaxRecentCharacters)
+                    {
+                        var evicted = recent.Last!.Value;
+                        recentCharacters -= evicted.Key.Text.Length + evicted.Value.Length;
+                        recent.RemoveLast();
+                    }
+                }
+            }
+            return value;
+        }
+        finally
+        {
+            lock (gate)
+            {
+                if (pending == request) pending = null;
+                request.Stop.Dispose();
+            }
+        }
+    }
+
     public async Task<string> TranslateAsync(string text, string? target, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
-        if (string.IsNullOrWhiteSpace(text)) throw new ArgumentException("请先选择需要翻译的文字。");
-        string provider;
-        Profile profile;
+        SelectionKey key;
         string? secret;
-        lock (gate)
-        {
-            provider = settings.Provider;
-            profile = ReadProfile(provider);
-            target = Language(string.IsNullOrWhiteSpace(target) ? settings.Target : target);
-            if (text.EnumerateRunes().Count() > (provider == "aliyun" ? 5000 : 16000))
-                throw new ArgumentException(provider == "aliyun" ? "阿里云每次最多支持 5000 个字符，请缩短选区。" : "选区超过 16000 个字符，请缩短选区后重试。");
-            secret = credentials.Read(CredentialKey(provider, profile));
-        }
-        string? targetCode = target.ToLowerInvariant() switch
+        lock (gate) (key, secret) = ResolveRequest(text, target);
+        return await SendAsync(key, secret, ct).ConfigureAwait(false);
+    }
+
+    private (SelectionKey Key, string? Secret) ResolveRequest(string text, string? target)
+    {
+        if (string.IsNullOrWhiteSpace(text)) throw new ArgumentException("请先选择需要翻译的文字。");
+        text = text.Trim();
+        var provider = settings.Provider;
+        var profile = ReadProfile(provider);
+        target = Language(string.IsNullOrWhiteSpace(target) ? settings.Target : target);
+        if (text.EnumerateRunes().Count() > (provider == "aliyun" ? 5000 : 16000))
+            throw new ArgumentException(provider == "aliyun" ? "阿里云每次最多支持 5000 个字符，请缩短选区。" : "选区超过 16000 个字符，请缩短选区后重试。");
+        var secret = credentials.Read(CredentialKey(provider, profile));
+        if (provider == "aliyun" && string.IsNullOrEmpty(profile.AccessKeyId))
+            throw new InvalidOperationException("请先在设置中填写阿里云 AccessKey ID。");
+        if (secret is null && !IsLocalService(provider, profile))
+            throw new InvalidOperationException("请先在设置中填写当前服务的 API 密钥。");
+        var credentialHash = secret is null ? "" : Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(secret)));
+        return (new SelectionKey(provider, profile, target, text, credentialHash), secret);
+    }
+
+    private async Task<string> SendAsync(SelectionKey key, string? secret, CancellationToken ct)
+    {
+        var (provider, profile, target, text, _) = key;
+        string targetCode = target.ToLowerInvariant() switch
         {
             "zh-cn" or "zh-hans" => "zh",
             "zh-hant" or "zh-tw" => provider == "tencent" ? "zh-TR" : "zh-tw",
             _ => target
         };
-        if (provider == "aliyun" && string.IsNullOrEmpty(profile.AccessKeyId))
-            throw new InvalidOperationException("请先在设置中填写阿里云 AccessKey ID。");
-        if (secret is null && !IsLocalService(provider, profile))
-            throw new InvalidOperationException("请先在设置中填写当前服务的 API 密钥。");
         using var request = provider switch
         {
             "aliyun" => AliRequest(profile.AccessKeyId, secret!, text, targetCode),

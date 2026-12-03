@@ -64,7 +64,7 @@
       <button id="selectMode" aria-pressed="true"><svg><use href="#i-type"/></svg>划词</button>
       <button id="boxMode" aria-pressed="false"><svg><use href="#i-frame"/></svg>框选识别</button>
     </div>
-    <button id="ocrPage" class="pdfOnly" title="识别当前页并启用连续划词"><svg><use href="#i-scan"/></svg>识别本页</button>
+    <button id="ocrPage" class="pdfOnly" title="重新读取页面图像；已保存的纠正会保留。"><svg><use href="#i-scan"/></svg><span id="ocrPageLabel">识别本页</span></button>
   </div>
   <main>
     <section id="empty" aria-label="阅读首页">
@@ -93,14 +93,19 @@
     <textarea id="source" rows="3" spellcheck="false"></textarea>
     <div class="translationHead" id="translationHead"><label>译文</label><button id="copy" class="icon" title="复制译文" aria-label="复制译文" disabled><svg><use href="#i-copy"/></svg></button></div>
     <div id="result" aria-live="polite"></div>
-    <div class="cardActions"><button id="cardConfig">翻译设置</button><button id="copySource" hidden><svg><use href="#i-copy"/></svg>复制原文</button><button id="translate" class="primary"><svg><use href="#i-translate"/></svg>翻译</button></div>
+    <div class="cardActions"><button id="cardConfig">翻译设置</button><button id="correctOcr" hidden>纠正识别</button><button id="copySource" hidden><svg><use href="#i-copy"/></svg>复制原文</button><button id="translate" class="primary"><svg><use href="#i-translate"/></svg>翻译</button></div>
   </section>
+  <dialog id="ocrCorrection" aria-labelledby="ocrCorrectionTitle"><form id="ocrCorrectionForm">
+    <div class="dialogHeader"><h2 id="ocrCorrectionTitle">纠正识别文字</h2><button id="closeOcrCorrection" type="button" class="icon" aria-label="关闭纠错"><svg><use href="#i-x"/></svg></button></div>
+    <div class="fields"><div id="correctionRows"></div><p id="correctionStatus" role="status" aria-live="polite"></p></div>
+    <div class="dialogActions"><button id="retryOcrSelection" type="button">重新识别选区</button><button class="primary" id="saveOcrCorrection" type="submit">保存纠正</button></div>
+  </form></dialog>
   <dialog id="about" aria-labelledby="aboutTitle">
     <div class="dialogHeader"><h2 id="aboutTitle">版本与更新</h2><button id="closeAbout" class="icon" aria-label="关闭版本与更新"><svg><use href="#i-x"/></svg></button></div>
     <div class="aboutBody">
       <div class="aboutApp"><img src="./zpdf-mark.png" alt=""><div><strong>zPDF 阅读器</strong><p>当前版本 <span id="aboutVersion">__ZPDF_VERSION__</span></p></div></div>
       <h3>本版更新</h3>
-      <ul><li>在 PDF 和电子书中查看目录、搜索正文并跳转到命中位置。</li><li>给书页添加书签，保存选段高亮和阅读笔记。</li><li>扫描页支持沿一行拖动识别，复制和翻译使用框内文字。</li></ul>
+      <ul><li>扫描页支持保存 OCR 纠正，重开后仍可划选、复制并搜索校正后的文字。</li><li>可重新识别框内文字，或刷新整页识别结果。</li><li>相同设置下重复划选同一段文字可复用近期译文。</li></ul>
       <p id="updateStatus" role="status" aria-live="polite"></p>
     </div>
     <div class="dialogActions"><button id="releasePage">GitHub 发布页 ↗</button><button class="primary" id="checkUpdate">检查更新</button></div>

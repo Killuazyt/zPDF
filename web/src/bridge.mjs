@@ -25,7 +25,7 @@ export function rpc(type, payload = {}) {
   if (!endpoint) return Promise.reject(new Error("请在 zPDF 桌面应用中打开阅读器。"));
   const id = crypto.randomUUID();
   return new Promise((resolve, reject) => {
-    const recognizing = type === "ocr" || type === "ocr/region";
+    const recognizing = type === "ocr" || type === "ocr/region" || type === "ocr/correct";
     // The native file picker waits for the user and may remain open indefinitely.
     const timer = type === "open" || type === "recent/locate" ? null : setTimeout(() => {
       requests.delete(id);

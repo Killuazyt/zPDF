@@ -47,6 +47,22 @@ function mockHost(read) {
   return ranges;
 }
 
+test("suppressing the final OCR word cannot bring stale native text back into search", async () => {
+  const {createPdfSearch,ocrPageText} = await import("../dist/pdf-navigation.mjs");
+  let result = {width:100,height:150,revision:1,lines:[{words:[{text:"A"},{text:"书",joinBefore:""}]}]};
+  assert.equal(ocrPageText(result).text,"A书\n");
+  host.postMessage=({id,type}) => queueMicrotask(()=>host.dispatchEvent(new MessageEvent("message",
+    {data:{id,ok:true,result:type==="ocr/cached-pages" ? [1] : result}})));
+  const doc = {getPage:()=>{throw new Error("Expected corrected OCR to supersede the native layer")}};
+  const search = createPdfSearch(doc,info.fingerprint,"auto");
+  await search.syncCache();
+  assert.equal((await search.text(1)).text,"A书\n");
+  result={width:100,height:150,revision:2,lines:[]};
+  const refreshed = createPdfSearch(doc,info.fingerprint,"auto");
+  await refreshed.syncCache();
+  assert.equal((await refreshed.text(1)).text,"");
+});
+
 test("PDF.js opens a document using only bounded desktop range reads", async () => {
   const ranges = mockHost();
   const source = await bookSource(info, assert.fail);

@@ -7,5 +7,6 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../../src/ZPdf/OcrService.cs" Link="OcrService.cs" />
+    <Compile Include="../../src/ZPdf/OcrCorrections.cs" Link="OcrCorrections.cs" />
   </ItemGroup>
 </Project>

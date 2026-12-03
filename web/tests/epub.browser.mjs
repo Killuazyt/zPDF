@@ -40,11 +40,11 @@ async function inBrowser(hasSample) {
   const expect = (condition, msg) => { if (!condition) throw new Error(msg); };
   for (const v of [2,3]) {
     const data = new Uint8Array(await (await fetch("/sample"+v)).arrayBuffer());
-    let loc, selection, shortcut;
+    let loc, selection, shortcut, reports = 0;
     const container=document.getElementById("reader");
     const options={info:{fingerprint:"sample"+v,name:"test"},container,data,
       onFrame:doc=>doc.addEventListener("keydown",e=>{shortcut=e.key}),
-      onLocation:l=>{loc=l},onSelection:(text,rect)=>{selection={text,rect}}};
+      onLocation:l=>{loc=l},onSelection:(text,rect)=>{selection={text,rect}; reports++}};
     let reader=await openEpub(options);
     const cover=await reader.getCover();
     expect(cover instanceof Blob && cover.type==="image/png" && (await createImageBitmap(cover)).width===1,"embedded cover");
@@ -83,6 +83,10 @@ async function inBrowser(hasSample) {
     doc.dispatchEvent(new KeyboardEvent("keyup",{key:"Shift"}));
     expect(selection.text.includes("34 段落") && selection.rect.top===frame().getBoundingClientRect().top+r.getBoundingClientRect().top,
       "cross-paragraph selection and host rectangle");
+    const beforeCopy = reports;
+    doc.dispatchEvent(new KeyboardEvent("keyup", {key:"c", ctrlKey:true}));
+    doc.dispatchEvent(new KeyboardEvent("keyup", {key:"Control"}));
+    expect(reports === beforeCopy, "copying an existing selection does not open another translation");
     reader.destroy(); reader=await openEpub(options);
     expect(loc.href==="OPS/b.xhtml" && loc.fontSize===150 && Math.abs(content().getElementById("p33").getBoundingClientRect().top)<100,"reopen CFI");
     await reader.previous(); expect(loc.index===0,"previous chapter");
