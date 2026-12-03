@@ -8,6 +8,9 @@ const dist = path.join(root, "dist");
 const vendor = path.join(dist, "vendor");
 await mkdir(vendor, { recursive: true });
 await cp(path.join(root, "src"), dist, { recursive: true });
+const manifest = JSON.parse(await readFile(path.join(root, "package.json"), "utf8"));
+const index = path.join(dist, "index.html");
+await writeFile(index, (await readFile(index, "utf8")).replace("__ZPDF_VERSION__", manifest.version));
 for (const asset of ["cmaps", "standard_fonts", "wasm", "iccs", "LICENSE"]) {
   await cp(path.join(pdfjs, asset), path.join(vendor, asset), { recursive: true });
 }

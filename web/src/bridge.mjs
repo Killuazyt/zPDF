@@ -25,11 +25,12 @@ export function rpc(type, payload = {}) {
   if (!endpoint) return Promise.reject(new Error("请在 zPDF 桌面应用中打开阅读器。"));
   const id = crypto.randomUUID();
   return new Promise((resolve, reject) => {
+    const recognizing = type === "ocr" || type === "ocr/region";
     // The native file picker waits for the user and may remain open indefinitely.
     const timer = type === "open" || type === "recent/locate" ? null : setTimeout(() => {
       requests.delete(id);
-      reject(new Error(type === "ocr" ? "识别超时，请尝试框选局部文字。" : "请求超时，请重试。"));
-    }, type === "ocr" ? 180000 : 120000);
+      reject(new Error(recognizing ? "识别超时，请尝试框选局部文字。" : "请求超时，请重试。"));
+    }, recognizing ? 180000 : 120000);
     requests.set(id, { resolve, reject, timer });
     try { endpoint.postMessage({ id, type, payload }); }
     catch (error) { requests.delete(id); clearTimeout(timer); reject(error); }

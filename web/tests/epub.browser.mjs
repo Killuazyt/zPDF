@@ -55,6 +55,22 @@ async function inBrowser(hasSample) {
     const pixel=content().images[0]; await pixel.decode();
     expect(pixel.naturalWidth===1 && !window.injected && !content().querySelector("script,iframe") &&
       !content().images[1].getAttribute("src"),"passive book content and offline image");
+    const {compileQuery,findMatches} = await import("./search-text.mjs");
+    expect(!(await reader.searchText(0)).includes("parent.injected"),"search skips executable content");
+    const hits = [...findMatches(await reader.searchText(1),compileQuery("73 段落文字"))];
+    expect(hits.length===1,"search an unopened chapter");
+    await reader.showSearchHit(1,hits[0],()=>true);
+    const marked = [...content().defaultView.CSS.highlights.get("zpdf-search")][0];
+    expect(loc.index===1 && marked.toString()==="73 段落文字" && marked.getBoundingClientRect().top<500,
+      "locate and highlight exact result in second chapter");
+    reader.clearSearchHit(); expect(!content().defaultView.CSS.highlights.has("zpdf-search"),"clear search highlight");
+    const [opening] = [...findMatches(await reader.searchText(0),compileQuery("Start"))];
+    let generation = 1;
+    const pending = reader.showSearchHit(0,opening,()=>generation===1);
+    generation++;
+    await reader.showSearchHit(1,hits[0],()=>true);
+    await pending;
+    expect(loc.index===1 && content().defaultView.CSS.highlights.has("zpdf-search"),"latest search hit wins while another chapter is opening");
     await reader.go(reader.chapters[1].href+"#p33");
     expect(loc.index===1 && loc.cfi.startsWith("epubcfi("),"CFI navigation");
     const doc=content(), p=doc.getElementById("p33");
@@ -95,6 +111,8 @@ async function inBrowser(hasSample) {
     expect(container.querySelector("iframe").contentDocument.body.textContent.trim().length>5,"sample chapter text");
     reader.destroy();
   }
+  await (await import("/test-navigation.mjs")).checkNavigation(expect, openEpub);
+  await (await import("/test-annotations.mjs")).checkAnnotations(expect, openEpub);
 }
 
 const server=createServer(async(req,res)=>{
@@ -102,13 +120,15 @@ const server=createServer(async(req,res)=>{
   try {
     if (p==="/") {res.setHeader("Content-Type","text/html;charset=utf-8");return res.end('<div id="reader" style="height:500px;width:600px"></div><script type="module" src="/check.mjs"></script>');}
     if (p==="/check.mjs") {res.setHeader("Content-Type","text/javascript");return res.end('('+inBrowser.toString()+')('+Boolean(process.argv[2])+').then(()=>fetch("/passed")).catch(e=>fetch("/failed",{method:"POST",body:e.stack}));');}
+    if (p==="/test-annotations.mjs") {res.setHeader("Content-Type","text/javascript");return res.end(await readFile(new URL("./annotations.browser.mjs",import.meta.url)));}
+    if (p==="/test-navigation.mjs") {res.setHeader("Content-Type","text/javascript");return res.end(await readFile(new URL("./navigation.browser.mjs",import.meta.url)));}
     if (p==="/real-book" && process.argv[2]) return res.end(await readFile(process.argv[2]));
     if (p==="/passed") {res.end();return done(); }
     if (p==="/failed") {let body=""; for await(const chunk of req) body+=chunk;res.end();return done(new Error(body));}
     if (/^\/(sample[23]|bad|drm|fixed|wrapper|nocover)$/.test(p)) return res.end(p==="/bad"?"broken":await fixture(p==="/sample2"?2:3,p.slice(1)));
     const file=path.resolve(web,"."+p);
     if (!file.startsWith(web)) {res.writeHead(403);return res.end();}
-    res.setHeader("Content-Type",p.endsWith(".js")||p.endsWith(".mjs")?"text/javascript":"application/octet-stream");
+    res.setHeader("Content-Type",p.endsWith(".js")||p.endsWith(".mjs")?"text/javascript":p.endsWith(".css")?"text/css":"application/octet-stream");
     res.end(await readFile(file));
   } catch {res.writeHead(404);res.end();}
 });
@@ -121,7 +141,7 @@ const processHandle=spawn(browser,["--headless","--disable-gpu","--no-first-run"
   "http://127.0.0.1:"+server.address().port],{stdio:"ignore",windowsHide:true});
 processHandle.once("error",done);
 const timer=setTimeout(()=>done(new Error("Browser timed out")),45000);
-try { await result;console.log("PASS: EPUB 2/3, EPUB navigation, offline images/CSS, CFI/font/reopen, selection, passive content, error cases"); }
+try { await result;console.log("PASS: EPUB 2/3, navigation, offline images/CSS, CFI/font/reopen, selection, passive content, annotation persistence and location"); }
 finally {
   clearTimeout(timer);
   server.close();server.closeAllConnections();

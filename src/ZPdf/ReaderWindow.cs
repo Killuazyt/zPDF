@@ -196,7 +196,8 @@ public sealed class ReaderWindow : Window
             id = req.GetProperty("id").Clone();
             req.TryGetProperty("payload", out var payload);
             object? result = null;
-            switch (req.GetProperty("type").GetString())
+            var method = req.GetProperty("type").GetString();
+            switch (method)
             {
                 case "ready":
                     if (launchPath is { } initial)
@@ -207,6 +208,13 @@ public sealed class ReaderWindow : Window
                     break;
                 case "open":
                     if (await PickBookAsync("打开一本书") is { } path) await OpenAsync(path);
+                    break;
+                case "app/check-update":
+                    result = await ReleaseUpdates.CheckAsync(lifetime.Token);
+                    break;
+                case "app/releases":
+                    System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(
+                        "https://github.com/Killuazyt/zPDF/releases/latest") { UseShellExecute = true })?.Dispose();
                     break;
                 case "book/read":
                     result = await ReadBookAsync(payload);
@@ -316,12 +324,24 @@ public sealed class ReaderWindow : Window
                         finally { if (ReferenceEquals(pendingTranslation, request)) pendingTranslation = null; }
                     }
                     break;
+                case "ocr/cached-pages":
+                case "ocr/cached":
+                case "ocr/region":
                 case "ocr":
                     var book = SelectedBook(payload);
                     if (book.Format != "pdf") throw new InvalidOperationException("本机 OCR 适用于 PDF 页面。");
                     var region = payload.TryGetProperty("region", out var rect) ? rect.Deserialize<OcrRegion>(Json) : null;
-                    result = await ocr.RecognizeAsync(book.Path, book.Fingerprint, payload.GetProperty("page").GetInt32(),
-                        Value(payload, "language") ?? "auto", region, documentLife.Token);
+                    if (method == "ocr/region" && region is null)
+                        throw new ArgumentException("请框选要识别的文字。");
+                    var language = Value(payload, "language") ?? "auto";
+                    result = method switch
+                    {
+                        "ocr/cached-pages" => ocr.CachedPages(book.Path, book.Fingerprint, language),
+                        "ocr/cached" => await ocr.CachedAsync(book.Path, book.Fingerprint,
+                            payload.GetProperty("page").GetInt32(), language, documentLife.Token),
+                        _ => await ocr.RecognizeAsync(book.Path, book.Fingerprint, payload.GetProperty("page").GetInt32(),
+                            language, region, documentLife.Token)
+                    };
                     break;
                 default:
                     throw new InvalidOperationException("无法识别阅读器请求。");

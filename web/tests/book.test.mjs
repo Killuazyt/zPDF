@@ -62,6 +62,62 @@ test("PDF.js opens a document using only bounded desktop range reads", async () 
   } finally { await task.destroy(); }
 });
 
+test("search preserves native PDF offsets and computes zoom-independent geometry without OCR", async () => {
+  const {createPdfSearch} = await import("../dist/pdf-navigation.mjs");
+  const {compileQuery,findMatches} = await import("../dist/search-text.mjs");
+  const task = getDocument({data:new Uint8Array(bytes),useSystemFonts:true});
+  const doc = await task.promise;
+  try {
+    const calls = [];
+    host.postMessage = ({id,type}) => {
+      calls.push(type);
+      queueMicrotask(() => host.dispatchEvent(new MessageEvent("message",{data:{id,ok:false,error:"no OCR installed"}})));
+    };
+    const search = createPdfSearch(doc,info.fingerprint,"auto");
+    assert.equal(await search.syncCache(),false);
+    const {text:body} = await search.text(1);
+    const [hit] = [...findMatches(body,compileQuery("RANGE reader"))];
+    assert.equal(body.slice(hit.start,hit.end),"range reader");
+    const [quad] = await search.quads(1,hit);
+    assert.ok(quad[0][0] > 32 && quad[1][0] > quad[0][0]);
+    assert.ok(quad[0][1] > quad[3][1]);
+    assert.deepEqual(calls,["ocr/cached-pages"]);
+  } finally {await task.destroy();}
+});
+
+test("searches cached OCR across lines and only runs recognition when requested", async () => {
+  const {createPdfSearch} = await import("../dist/pdf-navigation.mjs");
+  const {compileQuery,findMatches} = await import("../dist/search-text.mjs");
+  const data={width:300,height:200,lines:[
+    {words:[{text:"中文",x:5,y:30,width:40,height:20}]},
+    {words:[{text:"图书",x:5,y:60,width:40,height:20}]}]};
+  const calls=[];
+  host.postMessage=({id,type}) => {
+    calls.push(type);
+    const result=type==="ocr/cached-pages" ? [1] : data;
+    queueMicrotask(()=>host.dispatchEvent(new MessageEvent("message",{data:{id,ok:true,result}})));
+  };
+  const doc={getPage:async()=>({getTextContent:async()=>({items:[]}),
+    getViewport:()=>({width:300,height:200,convertToPdfPoint:(x,y)=>[x,200-y]})})};
+  const search=createPdfSearch(doc,"scanned-test","auto");
+  await search.syncCache();
+  const [hit]=[...findMatches((await search.text(1)).text,compileQuery("文图"))];
+  const quads=await search.quads(1,hit);
+  assert.equal(quads.length,2);
+  assert.deepEqual(quads[0][0],[25,170]);
+  assert.equal((await search.text(2)).text,""); assert.ok(search.missing.has(2));
+  assert.ok(!calls.includes("ocr"));
+  assert.match((await search.text(2,true)).text,/中文/); assert.ok(!search.missing.has(2));
+  assert.equal(calls.filter(type=>type==="ocr").length,1);
+  assert.equal([...findMatches("(.*) [x]",compileQuery("(.*)"))].length,1);
+  for (const spelling of ["clarity","clar-ity"]) {
+    const raw="Text with clar-\nity in the source.";
+    const [split]=[...findMatches(raw,compileQuery(spelling))];
+    assert.equal(raw.slice(split.start,split.end),"clar-\nity");
+  }
+  assert.equal([...findMatches("re-enter",compileQuery("reenter"))].length,0);
+});
+
 test("a large PDF.js range receives one complete contiguous reply", async () => {
   mockHost();
   const { range } = await bookSource(info, assert.fail);

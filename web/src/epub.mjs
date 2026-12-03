@@ -1,6 +1,7 @@
 import CFI from "./vendor/epubcfi.mjs";
 import { readPublication } from "./epub-archive.mjs";
 import { readBookBytes } from "./book.mjs";
+import { chapterText, rangeForMatch } from "./search-text.mjs";
 export { getZip } from "./epub-archive.mjs";
 
 const allowed = new Set(("a abbr address article aside b bdi bdo blockquote br caption cite code col colgroup " +
@@ -18,6 +19,7 @@ const readStyle = `
     font:1.1em/1.75 Georgia,"Microsoft YaHei",serif; overflow-wrap:break-word; }
   img, svg { max-width:100%; height:auto; } table { max-width:100%; }
   a { color:#28567c; } ::selection { background:#bddcef; }
+  ::highlight(zpdf-search) { background:#ffcf68; color:#231b09; }
 `;
 function addStyle(doc, text) {
   const style = doc.createElement("style");
@@ -149,7 +151,7 @@ export async function openEpub({info, data, container, signal, onFrame = () => {
       if (target && target.getBoundingClientRect().top < 12) active = entry;
     }
     const loc = {chapter:active?.label || section.label, href:section.path,
-      tocHref:active?.href || section.path, cfi,fontSize:size,index,count:pub.sections.length};
+      tocHref:active?.href || section.path, cfi,cfiBase:section.cfiBase,fontSize:size,index,count:pub.sections.length};
     try { localStorage.setItem(key,JSON.stringify(loc)); } catch { /* Read-only profile. */ }
     onLocation(loc);
     return cfi;
@@ -170,18 +172,19 @@ export async function openEpub({info, data, container, signal, onFrame = () => {
   signal?.addEventListener("abort", destroy, {once:true});
   window.addEventListener("pagehide", save);
 
-  async function go(target, cfi = "") {
+  async function go(target, cfi = "", isCurrent = () => true) {
     if (closed) return;
     const hash = target.indexOf("#");
     const path = hash < 0 ? target : target.slice(0,hash);
     const idx = pub.sections.findIndex(s => s.path === path);
     if (idx < 0) return;
     const id = ++renderId, section = pub.sections[idx], freshUrls = [];
+    const superseded = () => closed || id !== renderId || !isCurrent();
     let nextFrame;
     try {
       if (idx !== index || !frame) {
         const content = await chapterContent(pub,section,freshUrls);
-        if (closed || id !== renderId) return;
+        if (superseded()) return;
         nextFrame = document.createElement("iframe");
         nextFrame.title = section.label;
         nextFrame.setAttribute("sandbox","allow-same-origin");
@@ -190,7 +193,7 @@ export async function openEpub({info, data, container, signal, onFrame = () => {
         nextFrame.srcdoc = safeFrame;
         container.append(nextFrame);
         await loaded;
-        if (closed || id !== renderId) return;
+        if (superseded()) return;
         clearFrame();
         frame = nextFrame; nextFrame = null; urls = freshUrls; index = idx;
         const doc = frame.contentDocument;
@@ -228,7 +231,7 @@ export async function openEpub({info, data, container, signal, onFrame = () => {
         // Image geometry and embedded fonts may settle after DOM insertion.
         if (cfi || hash >= 0) await Promise.all([
           doc.fonts.ready, ...Array.from(doc.images, img => img.decode().catch(() => {}))]);
-        if (closed || id !== renderId) return;
+        if (superseded()) return;
         onSelection("",null);
       }
       const doc = frame.contentDocument;
@@ -250,6 +253,23 @@ export async function openEpub({info, data, container, signal, onFrame = () => {
     signal?.throwIfAborted();
   } catch (error) { destroy(); throw error; }
   return {title:pub.title || info.name, chapters:pub.chapters, getCover:pub.getCover, go, destroy,
+    sections: pub.sections.map(({path,label}) => ({path,label})),
+    async searchText(sectionIndex) {
+      const source = await pub.xml(pub.sections[sectionIndex].path);
+      return chapterText(source.getElementsByTagNameNS("*","body")[0]).text;
+    },
+    clearSearchHit() { frame?.contentWindow.CSS.highlights.delete("zpdf-search"); },
+    async showSearchHit(sectionIndex, hit, isCurrent) {
+      if (sectionIndex !== index) await go(pub.sections[sectionIndex].path,"",isCurrent);
+      else renderId++;
+      if (closed || index !== sectionIndex || !isCurrent()) return;
+      const doc = frame.contentDocument;
+      const range = rangeForMatch(doc, chapterText(doc.body,true).nodes, hit);
+      if (!range) return;
+      const win = frame.contentWindow;
+      win.CSS.highlights.set("zpdf-search",new win.Highlight(range));
+      win.scrollBy(0,range.getBoundingClientRect().top - win.innerHeight*.32);
+    },
     previous:() => index > 0 && go(pub.sections[index-1].path),
     next:() => index < pub.sections.length-1 && go(pub.sections[index+1].path),
     setFontSize(value) {

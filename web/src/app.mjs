@@ -5,6 +5,10 @@ import { endpoint, rpc, onDocument, onError } from "./bridge.mjs";
 import { bookSource, readBookBytes } from "./book.mjs";
 import { initLibrary } from "./library.mjs";
 import { cacheCover, ebookCover, pdfCover } from "./covers.mjs";
+import { initAnnotations } from "./annotations.mjs";
+import { initNavigation } from "./navigation.mjs";
+import { regionForDrag, selectedLines } from "./ocr-region.mjs";
+import { bindOcrSelection } from "./ocr-selection.mjs";
 
 const el = id => document.getElementById(id);
 const scroll = el("scroll");
@@ -32,6 +36,10 @@ const failure = err => err?.message || String(err);
 const clamp = (x, low, high) => Math.max(low, Math.min(high, x));
 const ocrKey = page => page + "/" + settings.ocrLanguage;
 const refreshLibrary = initLibrary(say);
+bindOcrSelection(el("viewer"), () => regionMode);
+const readerContext = { viewer, bus, say, getBook: () => book, getEbook: () => ebook };
+const annotations = initAnnotations({ ...readerContext, getLocation: () => chapterLocation });
+const nav = initNavigation({ ...readerContext, getLanguage: () => settings.ocrLanguage });
 
 function progress(label) {
   if (!parsed || !label || !book || label === lastLabel) return;
@@ -155,6 +163,19 @@ el("copy").onclick = async () => {
 el("cardConfig").onclick = showSettings;
 el("closeCard").onclick = closeCard;
 el("settingsBtn").onclick = showSettings;
+el("aboutBtn").onclick = () => { closeCard(); el("about").showModal(); };
+el("closeAbout").onclick = () => el("about").close();
+el("releasePage").onclick = () => rpc("app/releases").catch(err => { el("updateStatus").textContent = failure(err); });
+el("checkUpdate").onclick = async () => {
+  const button = el("checkUpdate"), status = el("updateStatus");
+  button.disabled = true;
+  status.textContent = "正在查询 GitHub…";
+  try {
+    const { latest, newer } = await rpc("app/check-update");
+    status.textContent = newer ? "发现新版本 " + latest + "，可在 GitHub 发布页下载。" : "已是最新版本。";
+  } catch { status.textContent = "暂时无法连接 GitHub，请稍后重试。"; }
+  finally { button.disabled = false; }
+};
 el("openMain").onclick = el("openTop").onclick = () => rpc("open").catch(err => say(failure(err)));
 el("enableTranslation").onchange = async event => {
   const active = book;
@@ -181,14 +202,27 @@ function activeSelection() {
   if (!el("viewer").contains(range.startContainer) || !el("viewer").contains(range.endContainer)) return;
   const rects = range.getClientRects();
   const rect = Array.from(rects).reverse().find(r => r.width > 0 && r.top < innerHeight && r.bottom > 0);
-  if (rect) drawCard(selection.toString(), rect);
+  if (rect) drawCard(ocrSelection(range) ?? selection.toString(), rect);
 }
+function ocrSelection(range) {
+  const layer = range.startContainer.parentElement?.closest(".ocrLayer");
+  if (layer?.contains(range.endContainer)) return normalizeText(range.toString());
+}
+document.addEventListener("copy", event => {
+  const selection = getSelection();
+  if (!selection?.rangeCount || selection.isCollapsed || !event.clipboardData) return;
+  const text = ocrSelection(selection.getRangeAt(0));
+  if (text == null) return;
+  event.clipboardData.setData("text/plain", text);
+  event.preventDefault();
+});
 scroll.addEventListener("pointerup", () => { if (!regionMode) setTimeout(activeSelection, 0); });
 scroll.addEventListener("keyup", e => { if (e.shiftKey) activeSelection(); });
 scroll.addEventListener("pointerdown", () => { closeCard(); regionVersion++; });
 scroll.addEventListener("scroll", () => { if (!el("card").hidden) closeCard(); }, { passive: true });
 
 function releaseView() {
+  nav.reset();
   if (viewer.pagesCount) viewer.update();
   endRestore();
   ++bookVersion;
@@ -202,6 +236,7 @@ function releaseView() {
   if (previous) previous.destroy().catch(() => {});
   ocrCache = new Map(); ocrRequests = new Map(); autoAttempted = new Set(); forcedOcr = new Set(); quality.clear();
   book = null;
+  annotations.reset();
 }
 
 async function goHome(message = "本地阅读") {
@@ -211,7 +246,7 @@ async function goHome(message = "本地阅读") {
   el("empty").hidden = false;
   el("toolbar").hidden = scroll.hidden = el("ebookView").hidden = true;
   el("docTitle").textContent = "阅读首页";
-  el("homeLabel").hidden = true;
+  el("home").hidden = true;
   el("docTitle").removeAttribute("title");
   document.title = "zPDF 阅读器";
   say(message);
@@ -221,6 +256,7 @@ el("home").onclick = () => goHome();
 
 function updateChapter(location) {
   chapterLocation = location;
+  annotations.chapterChanged(location);
   const picker = el("chapters");
   const options = Array.from(picker.options);
   const selected = options.find(o => o.value === (location.tocHref || location.href)) ||
@@ -263,7 +299,7 @@ async function openBook(info) {
   lastPosition = "";
   savedPosition = isPdf ? readPosition() : null;
   el("docTitle").textContent = info.name;
-  el("homeLabel").hidden = false;
+  el("home").hidden = false;
   el("docTitle").title = info.name;
   document.title = info.name + " · zPDF";
   el("empty").hidden = el("toolbar").hidden = true;
@@ -286,6 +322,8 @@ async function openBook(info) {
       const reader = await openEpub({ info, data, container: el("ebookView"), signal,
         onFrame: doc => {
           bindFileDrops(doc);
+          nav.bindFrame(doc);
+          annotations.bindFrame(doc);
           doc.addEventListener("keydown", e => {
             if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "o") { e.preventDefault(); el("openTop").click(); }
             if (e.key === "Escape") closeCard();
@@ -297,6 +335,7 @@ async function openBook(info) {
       });
       if (signal.aborted) { reader.destroy(); return; }
       ebook = reader;
+      annotations.open(info);
       el("chapters").replaceChildren(...reader.chapters.map(({ label, href, depth }) => new Option("　".repeat(Math.min(depth || 0, 5)) + label, href)));
       el("toolbar").hidden = false;
       const title = reader.title || info.name;
@@ -334,6 +373,7 @@ async function openBook(info) {
     el("pageCount").textContent = doc.numPages;
     el("page").max = String(doc.numPages);
     viewer.setDocument(doc);
+    annotations.open(info);
     const stored = await rpc("book/parsed", { fingerprint: info.fingerprint, title: info.name, position: "第 " + (savedPosition?.page || current() || 1) + " 页" });
     if (version === bookVersion) {
       parsed = true;
@@ -408,6 +448,14 @@ function updateScale() {
 }
 bus.on("pagechanging", updatePage);
 bus.on("scalechanging", () => queueMicrotask(updateScale));
+// PDF.js keeps its container metrics on resize. Reapply fit presets so opening a
+// sidebar or resizing the window also keeps the entire page within the viewport.
+const fitObserver = new ResizeObserver(() => {
+  const scale = viewer.currentScaleValue;
+  if (!scroll.hidden && viewer.pagesCount && (scale === "page-width" || scale === "page-fit"))
+    viewer.currentScaleValue = scale;
+});
+fitObserver.observe(scroll);
 function changeScale(factor) {
   viewer.currentScale = clamp(Math.round(viewer.currentScale * factor * 100) / 100, .2, 5);
 }
@@ -444,7 +492,7 @@ el("page").onchange = e => gotoPage(Number(e.target.value));
 el("page").onkeydown = e => { if (e.key === "Enter") { gotoPage(Number(e.target.value)); scroll.focus(); } };
 document.addEventListener("keydown", e => {
   if (e.key === "Escape") { closeCard(); setRegion(false); return; }
-  if (el("settings").open) return;
+  if (document.querySelector("dialog[open]") || e.defaultPrevented) return;
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "o") { e.preventDefault(); el("openTop").click(); return; }
   if (!viewer.pagesCount || /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName) || e.shiftKey || e.ctrlKey) return;
   if (["ArrowLeft", "ArrowRight", "PageUp", "PageDown"].includes(e.key)) {
@@ -505,7 +553,7 @@ function mountOcr(n) {
   if (!view?.div) return;
   const result = ocrCache.get(ocrKey(n));
   const old = view.div.querySelector(":scope > .ocrLayer");
-  if (!result || !view.canvas) {
+  if (!result || !view.div.querySelector(".canvasWrapper canvas")) {
     old?.remove();
     view.div.classList.remove("hasOcr");
     return;
@@ -522,20 +570,37 @@ function mountOcr(n) {
   layer.style.transform = "translate(" + offsetX + "px," + offsetY + "px) rotate(" + rot + "deg)";
   const sx = baseW / result.width, sy = baseH / result.height;
   for (const line of result.lines) {
+    const words = line.words.filter(word => word.text && word.width > 0 && word.height > 0);
+    if (!words.length) continue;
     const row = document.createElement("span");
+    // Provide a continuous hit area between glyphs, including blanks between English words.
+    // Each word still has its own measured width so drags can start or end inside a word.
+    const left = Math.min(...words.map(word => word.x));
+    const top = Math.min(...words.map(word => word.y));
+    const right = Math.max(...words.map(word => word.x + word.width));
+    const bottom = Math.max(...words.map(word => word.y + word.height));
+    Object.assign(row.style, { position: "absolute", left: left * sx + "px", top: top * sy + "px",
+      width: (right - left) * sx + "px", height: (bottom - top) * sy + "px" });
     let previous = "";
-    for (const word of line.words) {
-      if (!word.text || !word.width || !word.height) continue;
-      if (needsSpace(previous, word.text)) row.append(" ");
+    let previousRight = left;
+    for (const word of words) {
+      if (needsSpace(previous, word.text)) {
+        const gap = document.createElement("span");
+        gap.className = "ocrGap";
+        gap.textContent = " ";
+        Object.assign(gap.style, { position: "absolute", left: (previousRight - left) * sx + "px",
+          top: "0", width: Math.max(0, word.x - previousRight) * sx + "px", height: "100%" });
+        row.append(gap);
+      }
       const span = document.createElement("span");
       span.className = "ocrWord"; span.textContent = word.text;
       const size = Math.max(1, word.height * sy);
       measure.font = size + 'px Arial, "Microsoft YaHei", sans-serif';
       const natural = Math.max(.1, measure.measureText(word.text).width);
-      span.style.left = word.x * sx + "px"; span.style.top = word.y * sy + "px";
+      span.style.left = (word.x - left) * sx + "px"; span.style.top = (word.y - top) * sy + "px";
       span.style.fontSize = size + "px";
       span.style.transform = "scaleX(" + (word.width * sx / natural) + ")";
-      row.append(span); previous = word.text;
+      row.append(span); previous = word.text; previousRight = word.x + word.width;
     }
     layer.append(row, document.createTextNode("\n"));
   }
@@ -580,22 +645,14 @@ function setRegion(enabled) {
   scroll.classList.toggle("regionMode", enabled);
   el("boxMode").setAttribute("aria-pressed", String(enabled));
   el("selectMode").setAttribute("aria-pressed", String(!enabled));
-  if (enabled) { getSelection()?.removeAllRanges(); closeCard(); }
+  el("ocrPage").disabled = enabled;
+  if (enabled) { clearTimeout(pageTimer); getSelection()?.removeAllRanges(); closeCard(); }
   refreshStatus();
 }
 el("selectMode").onclick = () => setRegion(false);
-el("boxMode").onclick = () => setRegion(!regionMode);
+el("boxMode").onclick = () => setRegion(true);
 function pagePoint(event, rect) {
   return [clamp((event.clientX - rect.left) / rect.width, 0, 1), clamp((event.clientY - rect.top) / rect.height, 0, 1)];
-}
-function unrotate([x, y], angle) {
-  if (angle === 90) return [y, 1 - x];
-  if (angle === 180) return [1 - x, 1 - y];
-  if (angle === 270) return [1 - y, x];
-  return [x, y];
-}
-function rectangle(a, b) {
-  return { x: Math.min(a[0], b[0]), y: Math.min(a[1], b[1]), width: Math.abs(a[0] - b[0]), height: Math.abs(a[1] - b[1]) };
 }
 scroll.addEventListener("pointerdown", event => {
   if (!regionMode || event.button !== 0 || !event.isPrimary) return;
@@ -604,29 +661,35 @@ scroll.addEventListener("pointerdown", event => {
   event.preventDefault();
   const rect = page.getBoundingClientRect(), box = document.createElement("div");
   box.className = "regionBox"; page.append(box);
-  regionDrag = { start: pagePoint(event, rect), page, box, rect, pointer: event.pointerId };
+  const n = Number(page.dataset.pageNumber);
+  const pageHeight = pageView(n)?.pdfPage?.getViewport({scale:1}).height || 792;
+  regionDrag = { start: pagePoint(event, rect), page, box, rect, pointer: event.pointerId,
+    metrics: { rotation: viewer.pagesRotation, screen: rect, pageHeight, cached: ocrCache.get(ocrKey(n)) } };
   scroll.setPointerCapture(event.pointerId);
 });
 scroll.addEventListener("pointermove", event => {
   if (!regionDrag || regionDrag.pointer !== event.pointerId) return;
-  const { start, rect, box } = regionDrag, region = rectangle(start, pagePoint(event, rect));
+  const { start, rect, box, metrics } = regionDrag;
+  const region = regionForDrag(start, pagePoint(event, rect), metrics)?.preview;
+  if (!region) { box.hidden = true; return; }
+  box.hidden = false;
   Object.assign(box.style, { left: 100 * region.x + "%", top: 100 * region.y + "%", width: 100 * region.width + "%", height: 100 * region.height + "%" });
 });
 scroll.addEventListener("pointercancel", () => { regionDrag?.box.remove(); regionDrag = null; });
 scroll.addEventListener("pointerup", async event => {
   if (!regionDrag || regionDrag.pointer !== event.pointerId) return;
-  const { start, rect, page, box } = regionDrag;
+  const { start, rect, page, box, metrics } = regionDrag;
   regionDrag = null;
   box.remove();
   const end = pagePoint(event, rect);
-  if (Math.abs(end[0] - start[0]) * rect.width < 4 || Math.abs(end[1] - start[1]) * rect.height < 4) return;
-  const region = rectangle(unrotate(start, viewer.pagesRotation), unrotate(end, viewer.pagesRotation));
+  const region = regionForDrag(start, end, metrics)?.region;
+  if (!region) { say("请沿文字拖过一行，或用矩形框住多行。"); return; }
   const version = ++regionVersion, documentVersion = bookVersion;
   say("正在识别框选区域…");
   try {
-    const result = await rpc("ocr", { page: Number(page.dataset.pageNumber), fingerprint: book.fingerprint, language: settings.ocrLanguage, region });
+    const result = await rpc("ocr/region", { page: Number(page.dataset.pageNumber), fingerprint: book.fingerprint, language: settings.ocrLanguage, region });
     if (version !== regionVersion || documentVersion !== bookVersion) return;
-    const text = result.lines.map(line => joinWords(line.words)).join("\n");
+    const text = selectedLines(result, region).map(joinWords).join("\n");
     if (!text.trim()) { say("框选区域中未识别到文字"); return; }
     drawCard(text, { left: event.clientX, top: event.clientY, bottom: event.clientY }, true);
     say("区域识别完成");

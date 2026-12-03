@@ -15,10 +15,15 @@ svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width:
 header, .toolbar, footer, .group, .cardHeading, .translationHead, .dialogHeader, .dialogActions, .cardActions { display: flex; align-items: center; gap: 10px; }
 header, .toolbar, footer { flex: none; }
 header { height: 61px; padding: 0 22px; border-bottom: 1px solid var(--line); background: var(--paper); }
-.brand { display: flex; align-items: center; gap: 8px; font-family: Georgia, serif; letter-spacing: -.04em; font-size: 27px; font-weight: 700; color: #183e2c; }
 .mark { width: 34px; height: 34px; object-fit: contain; }
 button.brand { padding: 3px 5px; }
-#homeLabel { font: 13px "Segoe UI", "Microsoft YaHei UI", sans-serif; color: var(--muted); letter-spacing: normal; }
+.aboutBody { padding: 18px 22px 6px; }
+.aboutApp { display: flex; gap: 14px; align-items: center; }
+.aboutApp img { width: 54px; height: 54px; }
+.aboutApp strong { font-size: 18px; }
+.aboutApp p { color: var(--muted); margin: 3px 0 0; }
+.aboutBody ul { margin: 0; padding-inline-start: 1.35em; line-height: 1.8; }
+#updateStatus { color: var(--green); }
 #docTitle { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-weight: 500; color: #526256; }
 .divider { width: 1px; height: 18px; background: var(--line); flex: none; margin: 0 5px; }
 .flex { flex: 1; }
@@ -75,6 +80,13 @@ h1 { margin: 0; font-size: 26px; font-weight: 600; }
 @media (hover:none) { .bookTile .bookRemove {opacity:1;} }
 #ebookView { position: absolute; inset: 0; background: #fffefa; overflow: hidden; }
 #toolbar:not(.ebook) .ebookOnly, #toolbar.ebook .pdfOnly { display: none; }
+@media (max-width: 1120px) {
+  #navigationToggle span, #annotationsToggle span { display: none; }
+  #navigationToggle, #annotationsToggle { width: 32px; padding-inline: 4px; }
+}
+@media (max-width: 910px) {
+  .toolbar { flex-wrap: wrap; }
+}
 #chapters { max-width: min(36vw, 390px); }
 .translationToggle { display: inline-flex; align-items: center; justify-content: center; gap: 5px; padding: 4px 9px; border: 1px solid #becdbd; border-radius: 7px; cursor: pointer; white-space: nowrap; }
 .translationToggle:has(:checked) { background: #e0eedf; color: #175438; }
