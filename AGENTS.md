@@ -24,7 +24,7 @@ zPDF 面向在 Windows 上读本地图书的人。判断一项改动是否完成
 
 ## 2 · 应用图标
 
-0.3.2 使用绘本风的木木枭读书图标。可编辑母稿在 `packaging/zpdf-mark.svg`。应用使用多尺寸 ICO，MSIX 用清单指定的 PNG，首页与工具栏使用同一设计。输出在 `packaging/Assets/` 与 `web/src/zpdf-mark.png`。更换母稿时检查 16、24、32 像素在明暗背景上的轮廓，再从安装后的应用核对。
+0.3.3 的图标是一位坐在书上阅读的红发少女。透明背景的 PNG 母稿位于 `packaging/zpdf-mark.png`。应用使用多尺寸 ICO，MSIX 用清单指定的 PNG，首页与工具栏使用同一设计。输出在 `packaging/Assets/` 与 `web/src/zpdf-mark.png`。更换母稿时检查 16、24、32 像素在明暗背景上的轮廓，再从安装后的应用核对。
 
 ## 3 · 首页与近期阅读
 

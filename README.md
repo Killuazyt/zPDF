@@ -14,7 +14,7 @@ zPDF 是一个 Windows 本地图书阅读器，支持 PDF、EPUB、TXT、MOBI �
 # 在安装包所在目录运行，第一次信任开发证书时需要管理员权限
 Import-Certificate -FilePath .\zPDF-signing.cer -CertStoreLocation Cert:\LocalMachine\TrustedPeople
 # 日常用户账户
-Add-AppxPackage -Path .\zPDF-0.3.2.0-x64.msix
+Add-AppxPackage -Path .\zPDF-0.3.3.0-x64.msix
 ```
 
 ## 阅读与划词
