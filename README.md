@@ -14,7 +14,7 @@ zPDF 是一个 Windows 本地图书阅读器，支持 PDF、EPUB、TXT、MOBI �
 # 在安装包所在目录运行，第一次信任开发证书时需要管理员权限
 Import-Certificate -FilePath .\zPDF-signing.cer -CertStoreLocation Cert:\LocalMachine\TrustedPeople
 # 日常用户账户
-Add-AppxPackage -Path .\zPDF-0.5.0.0-x64.msix
+Add-AppxPackage -Path .\zPDF-0.5.1.0-x64.msix
 ```
 
 ## 阅读与划词
@@ -32,6 +32,8 @@ Add-AppxPackage -Path .\zPDF-0.5.0.0-x64.msix
 - 阅读时点「导航与搜索」查看目录。PDF 可以浏览页面缩略图，电子书可以跳到章节。按 Ctrl+F 搜索整本书，点击结果定位原文，按 F3 或 Shift+F3 前后切换。扫描 PDF 会显示待识别页数，可点击「识别待搜索页」并随时取消后续页的处理。
 - 点击「书签与批注」或按 Ctrl+D 给当前位置加书签。划选正文后点「高亮选区」，或按 Ctrl+Shift+H。列表内可以重命名、编辑笔记、跳回原文或移除记录。五种格式的书签和批注均按图书指纹保存在本机的 WebView2 用户数据中。
 - 扫描 PDF 里只想读一行时，点「框选识别」，沿文字拖动或画框。预览框就是送去识别的区域。「复制原文」复制框内结果，开启翻译后也只发送该选区。要为整页建立可划选的文字层，可切回「划词」后点「识别本页」。
+
+在密排扫描页上，从目标短语的第一个字拖到最后一个字，横向轻划时预览框会贴合印刷行。要选两行，上下拉开选框，包住两行的首尾。在有清晰栏间空白的双栏页上，也可以在「划词」模式里沿一栏跨行选择。
 
 ## 扫描 PDF 纠错与翻译复用
 

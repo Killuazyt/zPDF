@@ -16,14 +16,19 @@ function endpoints(layer, x, y) {
     return [Math.min(p,q), Math.max(p,q)];
   }
   const distance = (value, [lo,hi]) => Math.max(lo-value, value-hi, 0);
-  let row, best = Infinity;
+  let row, best = Infinity, withinRow = false;
   for (const line of layer.children) {
     const rect = line.getBoundingClientRect();
     const limits = interval(rect,m.c,m.d), height = limits[1]-limits[0];
     const dy = distance(block,limits), dx = distance(inline,interval(rect,m.a,m.b));
     if (dy > Math.max(4,height*.6) || dx > Math.max(32,height*2)) continue;
+    // At a ragged line end the next, longer line may be closer in Euclidean
+    // distance. Prefer a candidate whose vertical band contains the pointer.
+    const contains = dy === 0;
     const score = Math.hypot(dy, dx);
-    if (score < best) { best = score; row = line; }
+    if ((contains && !withinRow) || (contains === withinRow && score < best)) {
+      withinRow = contains; best = score; row = line;
+    }
   }
   if (!row) return null;
   let word, span;
@@ -58,7 +63,22 @@ export function bindOcrSelection(surface, inBoxMode) {
     drag = {id:event.pointerId, x:event.clientX, y:event.clientY, layer,
       start:endpoints(layer,event.clientX,event.clientY), adjusted:false};
   });
-  surface.addEventListener("mousedown", event => { if (event.detail > 1) reset(); });
+  surface.addEventListener("mousedown", event => {
+    if (event.detail > 1) { reset(); return; }
+    const viewport = surface.closest("#scroll");
+    if (!drag?.start || !viewport) return;
+    const box = viewport.getBoundingClientRect();
+    // Chromium starts scrolling a selection even during horizontal drags a
+    // few pixels inside a scrollport edge. Take over only these edge starts.
+    const inset = Math.min(event.clientY-box.top,box.bottom-event.clientY,
+      event.clientX-box.left,box.right-event.clientX);
+    if (inset < 0 || inset >= 24) return;
+    event.preventDefault();
+    viewport.focus({preventScroll:true});
+    drag.viewport = viewport;
+    drag.adjusted = true;
+    document.getSelection().collapse(drag.start.node,drag.start.offset);
+  });
   function adjust(x,y) {
     if (!drag || !drag.layer.isConnected || inBoxMode() || Math.hypot(x-drag.x,y-drag.y)<3) return;
     const layer = layerAt(x,y);
@@ -70,10 +90,27 @@ export function bindOcrSelection(surface, inBoxMode) {
     if (!start || !end) { selection.removeAllRanges(); return; }
     selection.setBaseAndExtent(start.node,start.offset,end.node,end.offset);
   }
+  function move(x,y) {
+    const viewport = drag?.viewport;
+    if (!viewport) { adjust(x,y); return; }
+    const box = viewport.getBoundingClientRect();
+    const px = Math.max(box.left+1,Math.min(x,box.right-1));
+    const py = Math.max(box.top+1,Math.min(y,box.bottom-1));
+    // Continue deliberate drags beyond the visible page. A pointer that
+    // stays inside the scrollport leaves the displayed text stationary.
+    const dx = x < box.left || x > box.right ? x-px : 0;
+    const dy = y < box.top || y > box.bottom ? y-py : 0;
+    if (dx || dy) {
+      const step = amount => Math.sign(amount)*Math.min(30,Math.ceil(Math.abs(amount)/2));
+      viewport.scrollBy(step(dx),step(dy));
+      repaint = requestAnimationFrame(() => move(x,y));
+    }
+    adjust(px,py);
+  }
   window.addEventListener("pointermove", event => {
     if (drag?.id !== event.pointerId) return;
     cancelAnimationFrame(repaint);
-    repaint = requestAnimationFrame(() => adjust(event.clientX,event.clientY));
+    repaint = requestAnimationFrame(() => move(event.clientX,event.clientY));
   });
   window.addEventListener("pointerup", event => {
     if (drag?.id !== event.pointerId) return;

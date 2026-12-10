@@ -8,7 +8,9 @@ import { cacheCover, ebookCover, pdfCover } from "./covers.mjs";
 import { initAnnotations } from "./annotations.mjs";
 import { initNavigation } from "./navigation.mjs";
 import { regionForDrag, selectedLines } from "./ocr-region.mjs";
+import { sampleLineStrip } from "./ocr-strip.mjs";
 import { bindOcrSelection } from "./ocr-selection.mjs";
+import { readingLines } from "./ocr-layout.mjs";
 import { correctionRows, joinOcrWords, wordSeparator } from "./ocr-text.mjs";
 import { initCorrectionEditor } from "./ocr-correction.mjs";
 
@@ -616,7 +618,7 @@ function mountOcr(n) {
   const offsetX = rot === 90 || rot === 180 ? w : 0, offsetY = rot === 180 || rot === 270 ? h : 0;
   layer.style.transform = "translate(" + offsetX + "px," + offsetY + "px) rotate(" + rot + "deg)";
   const sx = baseW / result.width, sy = baseH / result.height;
-  for (const line of result.lines) {
+  for (const line of readingLines(result)) {
     const words = line.words.filter(word => word.text && word.width > 0 && word.height > 0);
     if (!words.length) continue;
     const row = document.createElement("span");
@@ -758,8 +760,11 @@ scroll.addEventListener("pointerdown", event => {
   box.className = "regionBox"; page.append(box);
   const n = Number(page.dataset.pageNumber);
   const pageHeight = pageView(n)?.pdfPage?.getViewport({scale:1}).height || 792;
-  regionDrag = { start: pagePoint(event, rect), page, box, rect, pointer: event.pointerId,
-    metrics: { rotation: viewer.pagesRotation, screen: rect, pageHeight, cached: ocrCache.get(ocrKey(n)) } };
+  const start = pagePoint(event,rect), rotation = viewer.pagesRotation;
+  const uprightY = rotation === 90 ? 1-start[0] : rotation === 270 ? start[0] : rotation === 180 ? 1-start[1] : start[1];
+  const scan = sampleLineStrip(page.querySelector(".canvasWrapper canvas"),rotation,uprightY,pageHeight);
+  regionDrag = { start, page, box, rect, pointer: event.pointerId,
+    metrics: { rotation, screen: rect, pageHeight, cached: ocrCache.get(ocrKey(n)), scan } };
   scroll.setPointerCapture(event.pointerId);
 });
 scroll.addEventListener("pointermove", event => {

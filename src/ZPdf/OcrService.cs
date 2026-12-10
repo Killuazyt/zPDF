@@ -107,13 +107,14 @@ public sealed partial class OcrService
             throw new InvalidOperationException($"Windows 缺少所选 OCR 语言（{language}）。请在“设置 → 时间和语言 → 语言”中添加该语言及其文字识别功能，然后重新识别。");
         var info = new FileInfo(path);
         var cache = Path.Combine(PageDirectory(fingerprint), page + LanguageSuffix(primary, englishFallback));
-        Task<(OcrResult Result, uint Width, uint Height, BitmapBounds Crop, int Border)> Pass(Language lang, uint edge)
+        Task<(OcrResult Result, uint Width, uint Height, BitmapBounds Crop, int Border, int MissedEdges)> Pass(Language lang, uint edge)
             => RecognizePageAsync(info.FullName, fingerprint, page, lang, region, edge, ct);
         var pass = await Pass(primary, IsEnglish(primary) ? DetailEdge : StandardEdge);
-        if (!IsEnglish(primary) && NeedsMoreDetail(pass.Result))
+        if (!IsEnglish(primary) && (pass.MissedEdges > 0 || NeedsMoreDetail(pass.Result)))
         {
             var detail = await Pass(primary, DetailEdge);
-            if (!string.IsNullOrWhiteSpace(detail.Result.Text)) pass = detail;
+            if (!string.IsNullOrWhiteSpace(detail.Result.Text) &&
+                (pass.MissedEdges == 0 || detail.MissedEdges < pass.MissedEdges)) pass = detail;
         }
         if (englishFallback != null && LooksEnglish(pass.Result.Text))
         {
@@ -121,7 +122,7 @@ public sealed partial class OcrService
             if (!string.IsNullOrWhiteSpace(english.Result.Text)) pass = english;
         }
 
-        var (result, width, height, crop, border) = pass;
+        var (result, width, height, crop, border, _) = pass;
         var angle = (result.TextAngle ?? 0) * Math.PI / 180;
         var lines = result.Lines.Select(line => new
         {
@@ -199,7 +200,7 @@ public sealed partial class OcrService
         finally { rasterGate.Release(); }
     }
 
-    private async Task<(OcrResult Result, uint Width, uint Height, BitmapBounds Crop, int Border)> RecognizePageAsync(
+    private async Task<(OcrResult Result, uint Width, uint Height, BitmapBounds Crop, int Border, int MissedEdges)> RecognizePageAsync(
         string path, string fingerprint, int number, Language language, OcrRegion? region, uint edge, CancellationToken ct)
     {
         var raster = region is null ? null : await RegionRasterAsync(path, fingerprint, number, edge, ct);
@@ -212,7 +213,67 @@ public sealed partial class OcrService
         // Light smoothing at the higher Latin render scale suppresses jagged edges in scanned serif text.
         // Keep fine CJK strokes intact. Only the pixels used by OCR change.
         using var smoothed = IsEnglish(language) ? await Task.Run(() => SmoothGray(bitmap, ct), ct) : null;
-        return (await ReadTextAsync(language, smoothed ?? bitmap, ct), width, height, crop, border);
+        var result = await ReadTextAsync(language, smoothed ?? bitmap, ct);
+        if (raster is not null && !IsEnglish(language) && result.Lines.Count == 2)
+            (result, border) = await RetrySplitLineAsync(raster, crop, language, result, border, ct);
+        var missed = raster is not null && !IsEnglish(language) ? MissedLineEdges(raster, crop, result, border) : 0;
+        return (result, width, height, crop, border, missed);
+    }
+
+    // Occasionally Windows places a radical or punctuation mark on a second
+    // baseline inside a single printed line. Change the synthetic whitespace
+    // around that same crop and accept a single line only if it spans both ends.
+    private static async Task<(OcrResult, int)> RetrySplitLineAsync(GrayPage raster, BitmapBounds crop,
+        Language language, OcrResult original, int border, CancellationToken ct)
+    {
+        var boxes = original.Lines.SelectMany(line => line.Words).Select(w => w.BoundingRect).ToArray();
+        if (boxes.Length == 0) return (original, border);
+        var glyphHeight = boxes.Max(box => box.Height);
+        if (glyphHeight < 5 || crop.Height > 1.6*glyphHeight ||
+            boxes.Max(box => box.Bottom)-boxes.Min(box => box.Top) >= 1.4*glyphHeight) return (original, border);
+
+        int padding = Math.Min((int)Math.Round(glyphHeight/4),
+            (int)(OcrEngine.MaxImageDimension - Math.Max(crop.Width, crop.Height))/2);
+        if (padding == border) return (original, border);
+        using var image = await Task.Run(() => CropBitmap(raster, crop, padding, ct), ct);
+        var retry = await ReadTextAsync(language, image, ct);
+        if (retry.Lines.Count != 1 || retry.Lines[0].Words.Count == 0) return (original, border);
+        var joined = retry.Lines[0].Words.Select(w => w.BoundingRect);
+        if (joined.Min(b => b.Left)-padding > boxes.Min(b => b.Left)-border + glyphHeight*.18 ||
+            joined.Max(b => b.Right)-padding < boxes.Max(b => b.Right)-border - glyphHeight*.18) return (original, border);
+        return (retry, padding);
+    }
+
+    // A single-line crop can contain an entire printed character just outside
+    // the engine's first or last word. Retry only when the margin contains ink.
+    private static int MissedLineEdges(GrayPage raster, BitmapBounds crop, OcrResult result, int border)
+    {
+        if (result.Lines.Count != 1 || result.Lines[0].Words.Count == 0) return 0;
+        var angle = (result.TextAngle ?? 0) * Math.PI / 180;
+        var words = result.Lines[0].Words.Select(w => MapWord(w, crop, Math.Cos(angle), Math.Sin(angle), border))
+            .Where(w => w.width > 0).ToArray();
+        if (words.Length == 0) return 2;
+        double left = words.Min(w => w.x), right = words.Max(w => w.x+w.width);
+        var top = Math.Max((int)crop.Y, (int)Math.Floor(words.Min(w => w.y)));
+        var bottom = Math.Min((int)(crop.Y+crop.Height), (int)Math.Ceiling(words.Max(w => w.y+w.height)));
+        int height = bottom-top;
+        if (height < 5 || crop.Height > 2.5*height) return 0;
+        bool HasGlyph(int start, int end)
+        {
+            if (end-start < height*.45) return false;
+            int occupied = 0;
+            for (int x = start; x < end; x++)
+            {
+                int dark = 0;
+                for (int y = top; y < bottom; y++)
+                    if (raster.Pixels[y*raster.Width+x] < 155) dark++;
+                if (dark >= Math.Max(2,height/10)) occupied++;
+                if (occupied >= height*.32) return true;
+            }
+            return false;
+        }
+        return (HasGlyph((int)crop.X, (int)Math.Floor(left)-1) ? 1 : 0)
+            + (HasGlyph((int)Math.Ceiling(right)+1, (int)(crop.X+crop.Width)) ? 1 : 0);
     }
 
     private static SoftwareBitmap CropBitmap(GrayPage page, BitmapBounds crop, int border, CancellationToken ct)

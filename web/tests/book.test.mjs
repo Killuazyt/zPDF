@@ -47,6 +47,28 @@ function mockHost(read) {
   return ranges;
 }
 
+test("an OCR gutter shared by consecutive rows keeps each column together in search", async () => {
+  const {ocrPageText} = await import("../dist/pdf-navigation.mjs");
+  const word = (text,x,y,width) => ({text,x,y,width,height:12});
+  const title = {words:[word("Heading",260,8,70)]};
+  const pairs = [0,1,2,3].map(i => [word("left"+i,50,40+i*18,180),word("right"+i,310,40+i*18,200)]);
+  const footer = {words:[word("Footer",260,145,70)]};
+  // Recognition can give a merged line or two row-major lines at the same y.
+  for (const body of [pairs.map(words=>({words})),pairs.flatMap(p=>p.map(w=>({words:[w]})))]) {
+    const shortLastLine = {words:[word("left4",50,112,85)]};
+    const result = {width:600,height:320,lines:[title,...body,shortLastLine,footer]};
+    const {text,parts} = ocrPageText(result);
+    assert.equal(text,"Heading\nleft0\nleft1\nleft2\nleft3\nleft4\nright0\nright1\nright2\nright3\nFooter\n");
+    assert.equal(parts[2].item,pairs[1][0], "search locations retain original word geometry");
+  }
+  // A stray wide gap on a single line cannot reorganize the surrounding text.
+  const single = {width:600,height:320,lines:[title,{words:pairs[0]},footer]};
+  assert.equal(ocrPageText(single).text,"Heading\nleft0 right0\nFooter\n");
+  const ordered = [0,1].flatMap(side => pairs.map(p=>({words:[p[side]]})));
+  const note = {words:[word("Note",50,112,70)]};
+  assert.match(ocrPageText({...single,lines:[...ordered,note]}).text,/right3\nNote\n$/);
+});
+
 test("suppressing the final OCR word cannot bring stale native text back into search", async () => {
   const {createPdfSearch,ocrPageText} = await import("../dist/pdf-navigation.mjs");
   let result = {width:100,height:150,revision:1,lines:[{words:[{text:"A"},{text:"书",joinBefore:""}]}]};

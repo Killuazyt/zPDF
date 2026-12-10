@@ -1,5 +1,6 @@
 import { rpc } from "./bridge.mjs";
 import { wordSeparator } from "./ocr-text.mjs";
+import { readingLines } from "./ocr-layout.mjs";
 
 export function nativePageText(content) {
   let text = "";
@@ -17,7 +18,7 @@ export function nativePageText(content) {
 export function ocrPageText(data) {
   let text = "";
   const parts = [];
-  for (const line of data.lines) {
+  for (const line of readingLines(data)) {
     let last = "";
     for (const item of line.words) {
       if (!item.text) continue;

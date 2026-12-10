@@ -102,6 +102,52 @@ function checkOcrMarginSelection(expect) {
   expect(drag(lo.left-12,hi.right+12) === "PAPER BOATS","middle line margins do not select other OCR lines");
   expect(drag(hi.right+12,lo.left-12) === "PAPER BOATS","reverse OCR margin drag");
   expect(getSelection().anchorNode === words[3].firstChild, "backwards selection keeps its direction");
+
+  // Ragged right edges: the next line extends under the mouse just past
+  // the end of the short line. It is closer in x, but on a different row.
+  const [first, middle, last] = [...layer.children];
+  first.style.top = "20px"; middle.style.top = "40px"; last.style.top = "60px";
+  middle.style.width = "55px";
+  words[3].style.left = "48px";
+  middle.style.width = (words[3].getBoundingClientRect().right-middle.getBoundingClientRect().left)+"px";
+  for (const rotation of [0,90,180,270]) {
+    layer.style.transformOrigin = "center";
+    // Keep the rotated fixture visible in the headless browser viewport.
+    layer.style.margin = "130px 0 0 10px";
+    layer.style.transform = "rotate("+rotation+"deg)";
+    const matrix = new DOMMatrix(getComputedStyle(layer).transform);
+    const point = (word, edge, margin) => {
+      const b = word.getBoundingClientRect();
+      const half = (rotation%180 ? b.height : b.width)/2;
+      return [b.x+b.width/2 + matrix.a*edge*(half+margin), b.y+b.height/2 + matrix.b*edge*(half+margin)];
+    };
+    const left = point(words[2],-1,6), right = point(words[3],1,22);
+    for (const [start,end] of [[left,right],[right,left]]) {
+      document.getSelection().removeAllRanges();
+      for (const [type,p] of [["pointerdown",start],["pointerup",end]])
+        layer.dispatchEvent(new PointerEvent(type,{button:0,isPrimary:true,pointerType:"mouse",
+          bubbles:true,pointerId:1,clientX:p[0],clientY:p[1]}));
+      expect(document.getSelection().toString() === "PAPER BOATS", "ragged OCR row margin at "+rotation);
+    }
+  }
+
+  // Reproduce a line less than 2 px inside the scrollport. Trusted mouse
+  // input on the same geometry would normally auto-scroll during a level drag.
+  surface.id = "scroll";
+  surface.tabIndex = 0;
+  surface.style.cssText = "position:fixed;top:0;left:0;width:490px;height:90px;overflow:auto";
+  layer.style.margin = "0"; layer.style.transform = "rotate(0deg)";
+  surface.scrollTop = 49;
+  const from = words[2].getBoundingClientRect(), to = words[3].getBoundingClientRect();
+  const yEdge = from.top+from.height/2;
+  getSelection().removeAllRanges();
+  const pointer = (type,x) => layer.dispatchEvent(new PointerEvent(type,{button:0,isPrimary:true,
+    pointerType:"mouse",bubbles:true,pointerId:1,clientX:x,clientY:yEdge}));
+  pointer("pointerdown",from.left+1);
+  const down = new MouseEvent("mousedown",{button:0,detail:1,bubbles:true,cancelable:true,clientX:from.left+1,clientY:yEdge});
+  layer.dispatchEvent(down);
+  pointer("pointerup",to.right+3);
+  expect(down.defaultPrevented && getSelection().toString() === "PAPER BOATS", "horizontal OCR drag at scrollport edge");
 }
 
 // Create a small two-page book with native text at known PDF coordinates.

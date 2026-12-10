@@ -29,6 +29,29 @@ test("a click does not start OCR and a drawn multiline rectangle keeps its limit
   assert(thin.height > 0 && thin.height < .025);
 });
 
+test("cold thin drags snap to the local printed row and ignore the facing column", () => {
+  const width = 160, height = 300, rgba = new Uint8Array(width*height*4).fill(230);
+  function row(left,right,top,bottom) {
+    for (let y = top; y < bottom; y++) for (let x = left; x < right; x++) {
+      if (x%8 < 5) rgba[(y*width+x)*4+1] = 90;
+    }
+  }
+  // Dense small print in the left column, with larger type offset in the right.
+  row(10,70,133,141); row(10,70,147,155); row(10,70,161,169);
+  row(88,148,139,163);
+  const scan = { width, height, rgba, pagePixels:height, top:0 };
+  const options = {rotation:0,screen:{width:320,height:600},pageHeight:150,scan};
+  for (const [a,b] of [[[.07,.498],[.4,.506]],[[.4,.506],[.07,.498]]]) {
+    const {region,preview} = regionForDrag(a,b,options);
+    assert.equal(region.y,146/300);
+    assert.equal(region.y+region.height,156/300);
+    assert.deepEqual(region,preview);
+  }
+  const rectangle = regionForDrag([.07,.46],[.4,.55],options).region;
+  assert.equal(rectangle.y,.46);
+  assert.equal(rectangle.y+rectangle.height,.55);
+});
+
 test("a correction anchors only selected words and retains explicit spacing in corrected text", () => {
   const middle = [
     {text:"A",x:20,y:40,width:10,height:10},
