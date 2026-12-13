@@ -65,9 +65,32 @@ export function projectRect(viewport, rect) {
   };
 }
 
+// DOM offsets on an element count children. A CFI character offset counts
+// text instead, so resolve selected element edges to their first/last glyph.
+export function ebookTextRange(range) {
+  const root = range.commonAncestorContainer;
+  if (range.collapsed || (range.startContainer.nodeType === 3 && range.endContainer.nodeType === 3)) return range;
+  const doc = root.ownerDocument;
+  const walker = doc.createTreeWalker(root, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, node => {
+    if (!range.intersectsNode(node)) return NodeFilter.FILTER_REJECT;
+    if (node.nodeType !== 3) return NodeFilter.FILTER_SKIP;
+    const start = node === range.startContainer ? range.startOffset : 0;
+    const end = node === range.endContainer ? range.endOffset : node.length;
+    return end > start ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT;
+  });
+  const first = walker.firstChild();
+  if (!first) return range;
+  walker.currentNode = root;
+  const last = walker.lastChild();
+  const normalized = range.cloneRange();
+  normalized.setStart(first, first === range.startContainer ? range.startOffset : 0);
+  normalized.setEnd(last, last === range.endContainer ? range.endOffset : last.length);
+  return normalized;
+}
+
 export function ebookSelection(range, location) {
   if (!location?.cfiBase) return null;
-  return { href: location.href, cfi: new CFI(range, location.cfiBase).toString() };
+  return { href: location.href, cfi: new CFI(ebookTextRange(range), location.cfiBase).toString() };
 }
 
 export function paintEbook(doc, entries, href) {

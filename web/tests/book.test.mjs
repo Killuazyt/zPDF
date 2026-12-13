@@ -47,6 +47,23 @@ function mockHost(read) {
   return ranges;
 }
 
+test("scanned QA context is bounded to nearby lines in the selection column and corrected quote", async () => {
+  const {boxSource} = await import("../dist/qa-source.mjs");
+  const width = 600, height = 800;
+  const getViewport = () => ({width,height,convertToPdfPoint:(x,y) => [x,height-y]});
+  const lines = Array.from({length:7},(_,i) => ({
+    words:[{x:30,y:40+i*18,width:160,height:12,text:"左栏"+i},
+      {x:320,y:40+i*18,width:180,height:12,text:"右栏"+i}]}));
+  const rows = [{region:{x:30/width,y:94/height,width:160/width,height:12/height},text:"纠正后的引文"}];
+  const data = boxSource({pdfPage:{getViewport}},7,rows,rows[0].text,{width,height,lines});
+  assert.equal(data.text,"纠正后的引文");
+  assert.equal(data.label,"第 7 页");
+  assert.deepEqual(data.anchor.pages,[{page:7,rects:[[30,706,190,694]]}]);
+  assert.deepEqual([data.before,data.after],["左栏1\n左栏2","左栏4\n左栏5"]);
+  const cold = boxSource({pdfPage:{getViewport}},7,rows,"纠正后的引文",null);
+  assert.deepEqual([cold.before,cold.after],["",""]);
+});
+
 test("an OCR gutter shared by consecutive rows keeps each column together in search", async () => {
   const {ocrPageText} = await import("../dist/pdf-navigation.mjs");
   const word = (text,x,y,width) => ({text,x,y,width,height:12});
@@ -147,13 +164,49 @@ test("searches cached OCR across lines and only runs recognition when requested"
   assert.ok(!calls.includes("ocr"));
   assert.match((await search.text(2,true)).text,/中文/); assert.ok(!search.missing.has(2));
   assert.equal(calls.filter(type=>type==="ocr").length,1);
+  await search.syncCache();
+  assert.equal((await search.text(2)).text,"");
+  assert.ok(search.missing.has(2),"a removed OCR cache entry is no longer searchable");
   assert.equal([...findMatches("(.*) [x]",compileQuery("(.*)"))].length,1);
   for (const spelling of ["clarity","clar-ity"]) {
     const raw="Text with clar-\nity in the source.";
     const [split]=[...findMatches(raw,compileQuery(spelling))];
     assert.equal(raw.slice(split.start,split.end),"clar-\nity");
+    assert.equal(split.snippet.slice(split.matchStart,split.matchEnd),"clar- ity");
   }
   assert.equal([...findMatches("re-enter",compileQuery("reenter"))].length,0);
+});
+
+test("return to the previous passage, branch and cancel late jumps on a book switch", async () => {
+  const {createJumpHistory} = await import("../dist/jump-history.mjs");
+  let location = 1, back, next;
+  const jumps = createJumpHistory({
+    capture:()=>({key:location}),
+    async restore(target,current) { await Promise.resolve(); if (current()) location=target.key; },
+    changed:(a,b)=>{ back=a?.key; next=b?.key; },
+    report:assert.fail
+  });
+  jumps.remember(); jumps.remember(); location=12;
+  await jumps.back();
+  assert.deepEqual([location,back,next],[1,undefined,12]);
+  await jumps.forward();
+  assert.deepEqual([location,back,next],[12,1,undefined]);
+  await jumps.back();
+  jumps.remember(); location=24;
+  assert.equal(next,undefined);
+  const pending=jumps.back();
+  jumps.reset(); location=40; await pending;
+  assert.deepEqual([location,back,next],[40,undefined,undefined]);
+});
+
+test("library titles and progress handle old records and single-section books", async () => {
+  const {displayTitle,readingProgress} = await import("../dist/library.mjs");
+  assert.equal(displayTitle("Collected works (Author) (z-library.test).PDF"),"Collected works (Author)");
+  assert.equal(displayTitle("Stories (第二版).epub"),"Stories (第二版)");
+  assert.equal(readingProgress({format:"pdf"},12,undefined),null);
+  assert.equal(readingProgress({format:"pdf"},12,24).fraction,.5);
+  assert.equal(readingProgress({format:"txt"},1,1,.25).fraction,.25);
+  assert.equal(readingProgress({format:"epub"},2,5,.5).fraction,.3);
 });
 
 test("a large PDF.js range receives one complete contiguous reply", async () => {

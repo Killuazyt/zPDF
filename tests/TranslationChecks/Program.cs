@@ -177,6 +177,7 @@ try
     Console.WriteLine("Selection checks passed: request sharing, result reuse, configuration isolation, live probes, cancellation and retry.");
 
     var libraryFile = Path.Combine(directory.FullName, "library.json");
+    await QaChecks.Run(directory.FullName);
     var books = new ReadingLibrary(libraryFile);
     var secondWindow = new ReadingLibrary(libraryFile);
     string firstPath = Path.Combine(directory.FullName, "book.pdf");
@@ -227,6 +228,7 @@ sealed class TestCredentials : ICredentialStore
     private readonly Dictionary<string, string> values = new();
     public string? Read(string name) => values.GetValueOrDefault(name);
     public void Write(string name, string secret) => values[name] = secret;
+    public void Delete(string name) => values.Remove(name);
 }
 
 sealed class MockHandler : HttpMessageHandler

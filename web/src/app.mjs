@@ -3,16 +3,20 @@ import { PDFViewer, EventBus } from "./vendor/pdf_viewer.mjs";
 import { initSettings, settings, showSettings } from "./settings.mjs";
 import { endpoint, rpc, onDocument, onError } from "./bridge.mjs";
 import { bookSource, readBookBytes } from "./book.mjs";
-import { initLibrary } from "./library.mjs";
+import { initLibrary, readingProgress, displayTitle } from "./library.mjs";
 import { cacheCover, ebookCover, pdfCover } from "./covers.mjs";
 import { initAnnotations } from "./annotations.mjs";
 import { initNavigation } from "./navigation.mjs";
+import { createJumpHistory } from "./jump-history.mjs";
+import { pdfBookmark } from "./annotation-anchors.mjs";
 import { regionForDrag, selectedLines } from "./ocr-region.mjs";
 import { sampleLineStrip } from "./ocr-strip.mjs";
 import { bindOcrSelection } from "./ocr-selection.mjs";
 import { readingLines } from "./ocr-layout.mjs";
 import { correctionRows, joinOcrWords, wordSeparator } from "./ocr-text.mjs";
 import { initCorrectionEditor } from "./ocr-correction.mjs";
+import { initQaPanel } from "./qa-panel.mjs";
+import { boxSource, pdfRangeSource, revealPdfSource } from "./qa-source.mjs";
 
 const el = id => document.getElementById(id);
 const scroll = el("scroll");
@@ -32,7 +36,7 @@ let correctedPages = new Set(), correctionContext;
 const layerData = new WeakMap(), wordData = new WeakMap();
 let pageTimer, regionDrag, pendingTranslate, translationVersion = 0;
 let regionVersion = 0, translated = "", savedPosition, selectionAnchor;
-let cardSelection = "";
+let cardSelection = "", cardSource;
 let ebook, bookAbort, chapterLocation, lastLabel = "", parsed = false;
 const quality = new Map();
 const measure = document.createElement("canvas").getContext("2d");
@@ -43,10 +47,97 @@ const failure = err => err?.message || String(err);
 const clamp = (x, low, high) => Math.max(low, Math.min(high, x));
 const ocrKey = page => page + "/" + settings.ocrLanguage;
 const refreshLibrary = initLibrary(say);
+function setMode(mode) {
+  const choices = el("appearance").querySelectorAll("button");
+  if (![...choices].some(b => b.dataset.mode === mode)) mode = "light";
+  document.documentElement.dataset.mode = mode;
+  for (const b of choices) b.setAttribute("aria-pressed", String(b.dataset.mode === mode));
+  ebook?.setMode(mode);
+  updatePageColors();
+}
+function updatePageColors() {
+  el("keepColors").hidden = book?.format !== "pdf" || document.documentElement.dataset.mode === "light";
+  el("viewer").classList.toggle("originalColors",el("originalColors").checked);
+}
+el("originalColors").onchange = () => {
+  updatePageColors();
+  if (book?.format !== "pdf") return;
+  const key = "original-colors/" + book.fingerprint;
+  try {
+    if (el("originalColors").checked) localStorage.setItem(key,"1");
+    else localStorage.removeItem(key);
+  } catch { say("本次页面颜色设置只在当前窗口生效。"); }
+};
+let initialMode;
+try { initialMode = localStorage.getItem("reading-mode"); } catch { /* Use daylight. */ }
+setMode(initialMode);
+el("appearance").onclick = e => {
+  const mode = e.target.closest("button")?.dataset.mode;
+  if (!mode) return;
+  setMode(mode);
+  try { localStorage.setItem("reading-mode",mode); } catch { say("本次配色只在当前窗口生效。"); }
+};
 bindOcrSelection(el("viewer"), () => regionMode);
-const readerContext = { viewer, bus, say, getBook: () => book, getEbook: () => ebook };
+const jumps = createJumpHistory({
+  capture() {
+    if (!book) return null;
+    const anchor = ebook ? ebook.currentAnchor() : viewer.pagesCount && pdfBookmark(viewer,scroll);
+    if (!anchor) return null;
+    const key = ebook ? JSON.stringify(anchor) : [anchor.page,...anchor.point.map(Math.round)].join("/");
+    return {anchor,key,label:ebook ? chapterLocation?.chapter || "原章节" : "第 " + anchor.page + " 页"};
+  },
+  async restore({anchor},current) {
+    closeCard(); endRestore();
+    if (ebook) await ebook.go(anchor.href,anchor.cfi,current);
+    else await revealPdfSource(viewer,anchor,current);
+  },
+  changed(back,next,busy) {
+    const prev = el("jumpBack"), forward = el("jumpForward");
+    prev.hidden = !back; forward.hidden = !next;
+    prev.disabled = forward.disabled = busy;
+    if (back) {
+      prev.querySelector("span").textContent = "返回上一处";
+      prev.title = "返回"+back.label+"（Alt+←）";
+    }
+    if (next) forward.title = "前进到"+next.label+"（Alt+→）";
+  },
+  report:say
+});
+el("jumpBack").onclick = jumps.back;
+el("jumpForward").onclick = jumps.forward;
+const readerContext = { viewer, bus, say, getBook: () => book, getEbook: () => ebook, beforeJump:jumps.remember };
 const annotations = initAnnotations({ ...readerContext, getLocation: () => chapterLocation });
+const qa = initQaPanel({ getBook: () => book, goToSource,
+  saveNote: annotations.saveQaNote });
 const nav = initNavigation({ ...readerContext, getLanguage: () => settings.ocrLanguage });
+function focusReading(on) {
+  if (on && el("toolbar").hidden) return;
+  closeCard();
+  if (el("layoutOptions").matches(":popover-open")) el("layoutOptions").hidePopover();
+  if (on) {
+    setRegion(false);
+    window.dispatchEvent(new CustomEvent("zpdf-panel",{detail:"focus"}));
+  }
+  document.body.classList.toggle("focusRead",on);
+  if (on && ebook) el("ebookView").querySelector("iframe")?.focus();
+  else if (on) scroll.focus();
+}
+el("focusRead").onclick = () => focusReading(true);
+el("exitFocus").onclick = () => focusReading(false);
+function readingShortcut(e) {
+  if (e.defaultPrevented || e.isComposing || !book || document.querySelector("dialog[open]")) return;
+  const focused = document.body.classList.contains("focusRead");
+  if (e.altKey && !e.ctrlKey && !e.shiftKey && ["ArrowLeft","ArrowRight"].includes(e.key)) {
+    e.preventDefault();
+    if (e.key === "ArrowLeft") jumps.back(); else jumps.forward();
+  } else if (e.key === "F11") {
+    e.preventDefault();
+    if (!e.repeat) focusReading(!focused);
+  } else if (e.key === "Escape" && focused && el("card").hidden && !regionMode) {
+    e.preventDefault(); focusReading(false);
+  }
+}
+document.addEventListener("keydown",readingShortcut);
 const correctionChannel = new BroadcastChannel("zpdf-ocr-changes");
 const correctionEditor = initCorrectionEditor({
   getPageImage: n => ({canvas: pageView(n)?.div.querySelector(".canvasWrapper canvas"), rotation:viewer.pagesRotation}),
@@ -90,7 +181,9 @@ bus.on("updateviewarea", ({ location }) => {
   if (book?.format !== "pdf" || savedPosition || restoreObserver || !viewer.currentScaleValue) return;
   // PDF coordinates survive relayout, window resizing and changes in display DPI.
   const value = JSON.stringify({
-    page: location.pageNumber, left: location.left, top: location.top,
+    // The top edge may still contain a sliver of the previous page. Keep its
+    // coordinates for restoration and the active page for the shelf label.
+    page: location.pageNumber, activePage:current(), count: viewer.pagesCount, left: location.left, top: location.top,
     rotation: location.rotation, zoom: viewer.currentScaleValue,
   });
   if (value === lastPosition) return;
@@ -100,6 +193,7 @@ bus.on("updateviewarea", ({ location }) => {
   } catch { /* Reading works when local storage is unavailable. */ }
 });
 function closeCard() {
+  cardSource = null;
   correctionContext = null;
   translationVersion++;
   clearTimeout(pendingTranslate);
@@ -115,38 +209,85 @@ function normalizeText(text) {
 function positionCard() {
   if (!selectionAnchor) return;
   const card = el("card"), rect = selectionAnchor;
-  const left = clamp(rect.left, 10, innerWidth - card.offsetWidth - 10);
-  const top = rect.bottom + 9 + card.offsetHeight < innerHeight
-    ? rect.bottom + 9 : clamp(rect.top - card.offsetHeight - 9, 10, innerHeight - card.offsetHeight - 10);
+  const compact = card.classList.contains("compact");
+  const left = clamp(compact ? (rect.left + rect.right - card.offsetWidth)/2 : rect.left, 10, innerWidth - card.offsetWidth - 10);
+  const above = rect.top - card.offsetHeight - 9;
+  const top = (compact && above > 10) || rect.bottom + 9 + card.offsetHeight >= innerHeight
+    ? clamp(above, 10, innerHeight - card.offsetHeight - 10) : rect.bottom + 9;
   card.style.left = left + "px";
   card.style.top = top + "px";
 }
-function drawCard(text, rect, review = false, correction = null) {
-  if (!book || (!book.translationEnabled && !review && !correction)) return;
+function drawCard(text, rect, review = false, correction = null, source = null) {
+  if (!book) return;
   const value = normalizeText(text);
   if (!value) return;
   // Shift releases and mouseup may both report an unchanged selection. Keep
   // the visible answer (and any edited source) when its anchors haven't moved.
   if (!review && value === cardSelection && selectionAnchor &&
       rect.left === selectionAnchor.left && rect.top === selectionAnchor.top &&
-      rect.right === selectionAnchor.right && rect.bottom === selectionAnchor.bottom) return;
+      rect.right === selectionAnchor.right && rect.bottom === selectionAnchor.bottom) {
+    if (source) cardSource = source;
+    correctionContext = correction;
+    el("correctOcr").hidden = !correction;
+    return;
+  }
   closeCard();
   cardSelection = value;
   const card = el("card");
   correctionContext = correction;
+  cardSource = source || (correction && (() => sourceForRegion(correction, text)));
+  el("askSelection").hidden = !cardSource;
   el("correctOcr").hidden = !correction;
   el("result").textContent = "";
   el("source").value = value;
   el("copy").disabled = true;
   const enabled = book.translationEnabled;
-  el("cardTitle").textContent = enabled ? "划词翻译" : "识别原文";
+  el("cardTitle").textContent = enabled ? "划词翻译" : correction ? "识别原文" : "所选原文";
   el("translationHead").hidden = el("translate").hidden = el("cardConfig").hidden = !enabled;
-  el("copySource").hidden = !review;
-  card.classList.toggle("compact", !review && ((!enabled && correction) || (enabled && !autoTranslationEnabled())));
+  el("highlightSelection").hidden = !cardSource;
+  card.classList.toggle("compact", !review && !autoTranslationEnabled());
   card.hidden = false;
   selectionAnchor = rect;
   positionCard();
   scheduleTranslation();
+}
+async function sourceForRegion(s, text) {
+  const cached = ocrCache.get(s.page + "/" + s.language) ??
+    await rpc("ocr/cached", {page:s.page, fingerprint:s.fingerprint, language:s.language}).catch(() => null);
+  if (bookVersion !== s.version || book?.fingerprint !== s.fingerprint) return null;
+  return boxSource(pageView(s.page), s.page, s.rows, text, cached);
+}
+async function useSelection(action) {
+  const capture = cardSource, currentBook = book;
+  if (!capture || !currentBook) return;
+  try {
+    const source = await capture();
+    if (capture !== cardSource || currentBook !== book) return;
+    if (!source) { say("无法定位选段，请重新选择原文。"); return; }
+    const edited = el("source").value.trim();
+    if (edited !== cardSelection && action === "ask") {
+      if (!edited) { say("请填写要提问的原文。"); return; }
+      source.text = edited;
+    }
+    const selected = {...source, fingerprint:currentBook.fingerprint, format:currentBook.format};
+    if (action === "highlight") {
+      await annotations.highlight(selected);
+      if (capture === cardSource) closeCard();
+    } else {
+      closeCard();
+      qa.openSelection(selected);
+    }
+  } catch (err) { if (capture === cardSource) say(failure(err)); }
+}
+for (const id of ["askSelection","highlightSelection","copySource"]) el(id).onpointerdown = event => event.preventDefault();
+el("askSelection").onclick = () => useSelection("ask");
+el("highlightSelection").onclick = () => useSelection("highlight");
+function goToSource(source) {
+  const version = bookVersion;
+  if (!book || source.fingerprint !== book.fingerprint) throw Error("请先打开选段所属的书。");
+  closeCard(); jumps.remember();
+  return book.format === "pdf" ? revealPdfSource(viewer,source.anchor,() => version === bookVersion) :
+    ebook.revealSource(source.anchor,() => version === bookVersion);
 }
 const autoTranslationEnabled = () => book?.translationEnabled && settings.auto && settings.canTranslate;
 function scheduleTranslation() {
@@ -185,8 +326,8 @@ el("source").oninput = () => {
 };
 el("translate").onclick = translate;
 el("copySource").onclick = async () => {
-  try { await navigator.clipboard.writeText(el("source").value); say("已复制识别原文"); }
-  catch { el("source").select(); say("请按 Ctrl+C 复制识别原文"); }
+  try { await navigator.clipboard.writeText(el("source").value); say("已复制原文"); }
+  catch { el("card").classList.remove("compact"); positionCard(); el("source").select(); say("请按 Ctrl+C 复制原文"); }
 };
 el("copy").onclick = async () => {
   try { await navigator.clipboard.writeText(translated); say("已复制译文"); }
@@ -234,7 +375,10 @@ function activeSelection() {
   if (!el("viewer").contains(range.startContainer) || !el("viewer").contains(range.endContainer)) return;
   const rects = range.getClientRects();
   const rect = Array.from(rects).reverse().find(r => r.width > 0 && r.top < innerHeight && r.bottom > 0);
-  if (rect) drawCard(ocrSelection(range) ?? selection.toString(), rect, false, correctionFromRange(range));
+  if (rect) {
+    const text = ocrSelection(range) ?? selection.toString(), copy = range.cloneRange();
+    drawCard(text, rect, false, correctionFromRange(range), () => pdfRangeSource(viewer,copy,text));
+  }
 }
 function correctionFromRange(range) {
   const layer = range.startContainer.parentElement?.closest(".ocrLayer");
@@ -265,11 +409,17 @@ document.addEventListener("copy", event => {
   event.preventDefault();
 });
 scroll.addEventListener("pointerup", () => { if (!regionMode) setTimeout(activeSelection, 0); });
-scroll.addEventListener("keyup", e => { if (e.shiftKey) activeSelection(); });
+scroll.addEventListener("keyup", e => {
+  if (e.shiftKey || e.key === "Shift" || ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "a")) activeSelection();
+});
 scroll.addEventListener("pointerdown", () => { closeCard(); regionVersion++; });
 scroll.addEventListener("scroll", () => { if (!el("card").hidden) closeCard(); }, { passive: true });
 
 function releaseView() {
+  jumps.reset();
+  if (document.body.classList.contains("focusRead")) focusReading(false);
+  if (el("layoutOptions").matches(":popover-open")) el("layoutOptions").hidePopover();
+  qa.setBook(null);
   correctionEditor.close();
   correctedPages = new Set();
   nav.reset();
@@ -286,6 +436,7 @@ function releaseView() {
   if (previous) previous.destroy().catch(() => {});
   ocrCache = new Map(); ocrRequests = new Map(); autoAttempted = new Set(); forcedOcr = new Set(); quality.clear();
   book = null;
+  updatePageColors();
   annotations.reset();
 }
 
@@ -295,7 +446,9 @@ async function goHome(message = "本地阅读") {
   if (previous) rpc("book/close", { fingerprint: previous.fingerprint }).catch(() => {});
   el("empty").hidden = false;
   el("toolbar").hidden = scroll.hidden = el("ebookView").hidden = true;
-  el("docTitle").textContent = "阅读首页";
+  el("docTitle").textContent = "我的书架";
+  el("readingProgress").textContent = "";
+  el("shelfFilter").value = "";
   el("home").hidden = true;
   el("docTitle").removeAttribute("title");
   document.title = "zPDF 阅读器";
@@ -306,6 +459,7 @@ el("home").onclick = () => goHome();
 
 function updateChapter(location) {
   chapterLocation = location;
+  el("readingProgress").textContent = readingProgress(book,location.index + 1,location.count,location.within)?.label || "";
   annotations.chapterChanged(location);
   const picker = el("chapters");
   const options = Array.from(picker.options);
@@ -321,6 +475,7 @@ function updateChapter(location) {
     picker.value = location.href;
   }
   el("fontSize").value = location.fontSize + "%";
+  for (const [id,value] of Object.entries(location.layout)) el(id).value = value;
   el("chapterPrev").disabled = location.index <= 0;
   el("chapterNext").disabled = location.index >= location.count - 1;
   progress(location.chapter);
@@ -334,8 +489,25 @@ function chapterAction(run) {
 }
 el("chapterPrev").onclick = () => chapterAction(reader => reader.previous());
 el("chapterNext").onclick = () => chapterAction(reader => reader.next());
-el("chapters").onchange = e => chapterAction(reader => reader.go(e.target.value));
+el("chapters").onchange = e => {
+  const href = e.target.value;
+  jumps.remember();
+  chapterAction(reader => reader.go(href));
+};
 el("fontSize").onchange = e => chapterAction(reader => reader.setFontSize(parseInt(e.target.value, 10)));
+function positionLayout() {
+  const box = el("layoutOptions"), bounds = el("textLayout").getBoundingClientRect();
+  box.style.left = clamp(bounds.right-box.offsetWidth, 8, innerWidth-box.offsetWidth-8)+"px";
+  box.style.top = clamp(bounds.bottom+8, 8, innerHeight-box.offsetHeight-8)+"px";
+}
+el("layoutOptions").ontoggle = positionLayout;
+window.addEventListener("resize", () => {
+  if (el("layoutOptions").matches(":popover-open")) positionLayout();
+});
+el("layoutOptions").onchange = () => chapterAction(reader => reader.setLayout({
+  typeface:el("typeface").value, leading:el("leading").value, measure:el("measure").value
+}));
+el("layoutReset").onclick = () => chapterAction(reader => reader.setLayout({}));
 
 async function openBook(info) {
   releaseView();
@@ -343,12 +515,17 @@ async function openBook(info) {
   const signal = (bookAbort = new AbortController()).signal;
   book = info;
   const isPdf = info.format === "pdf";
+  el("originalColors").checked = false;
+  try { el("originalColors").checked = isPdf && localStorage.getItem("original-colors/" + book.fingerprint) === "1"; }
+  catch { /* The default follows the chosen theme. */ }
+  updatePageColors();
   el("enableTranslation").checked = !!info.translationEnabled;
   el("enableTranslation").disabled = false;
   el("toolbar").classList.toggle("ebook", !isPdf);
   lastPosition = "";
   savedPosition = isPdf ? readPosition() : null;
-  el("docTitle").textContent = info.name;
+  el("readingProgress").textContent = "";
+  el("docTitle").textContent = displayTitle(info.name);
   el("home").hidden = false;
   el("docTitle").title = info.name;
   document.title = info.name + " · zPDF";
@@ -369,31 +546,36 @@ async function openBook(info) {
         data = await asEpub(info, await readBookBytes(info, signal), signal);
       }
       signal.throwIfAborted();
-      const reader = await openEpub({ info, data, container: el("ebookView"), signal,
+      const reader = await openEpub({ info, data, container: el("ebookView"), signal, beforeJump:jumps.remember,
+        mode:document.documentElement.dataset.mode,
         onFrame: doc => {
           bindFileDrops(doc);
           nav.bindFrame(doc);
           annotations.bindFrame(doc);
+          doc.addEventListener("keydown",readingShortcut);
           doc.addEventListener("keydown", e => {
             if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "o") { e.preventDefault(); el("openTop").click(); }
             if (e.key === "Escape") closeCard();
           });
         },
-        onSelection: (text, rect) => { if (!signal.aborted) { if (text && rect) drawCard(text, rect); else closeCard(); } },
+        onSelection: (text, rect, source) => { if (!signal.aborted) { if (text && rect) drawCard(text, rect, false, null, source); else closeCard(); } },
         onLocation: loc => { if (!signal.aborted) updateChapter(loc); },
         onError: msg => { if (!signal.aborted) say(msg); },
       });
       if (signal.aborted) { reader.destroy(); return; }
       ebook = reader;
+      reader.setMode(document.documentElement.dataset.mode);
       annotations.open(info);
       el("chapters").replaceChildren(...reader.chapters.map(({ label, href, depth }) => new Option("　".repeat(Math.min(depth || 0, 5)) + label, href)));
       el("toolbar").hidden = false;
       const title = reader.title || info.name;
-      el("docTitle").textContent = title;
+      el("docTitle").textContent = displayTitle(title);
+      el("docTitle").title = title;
       document.title = title + " · zPDF";
       const stored = await rpc("book/parsed", { fingerprint: info.fingerprint, title, position: chapterLocation?.chapter || "" });
       if (signal.aborted) return;
       parsed = true;
+      qa.setBook(info);
       if (!stored?.hasCover && info.format !== "txt") cacheCover(info, signal, () => ebookCover(reader, signal));
       if (chapterLocation) updateChapter(chapterLocation);
       return;
@@ -432,10 +614,11 @@ async function openBook(info) {
       }
     }).catch(err => { if (version === bookVersion) say("无法读取纠错记录：" + failure(err)); });
     annotations.open(info);
-    const stored = await rpc("book/parsed", { fingerprint: info.fingerprint, title: info.name, position: "第 " + (savedPosition?.page || current() || 1) + " 页" });
+    const stored = await rpc("book/parsed", { fingerprint: info.fingerprint, title: info.name, position: "第 " + (savedPosition?.activePage || savedPosition?.page || current() || 1) + " 页" });
     if (version === bookVersion) {
       parsed = true;
-      progress("第 " + (savedPosition?.page || current() || 1) + " 页");
+      qa.setBook(info);
+      progress("第 " + (savedPosition?.activePage || savedPosition?.page || current() || 1) + " 页");
       if (!stored?.hasCover) cacheCover(info, signal, () => pdfCover(doc, signal));
     }
   } catch (err) {
@@ -482,7 +665,8 @@ function gotoPage(number) {
 }
 function updatePage() {
   if (book?.format !== "pdf" || !viewer.pagesCount) return;
-  el("page").value = current();
+  if (document.activeElement !== el("page")) el("page").value = current();
+  el("readingProgress").textContent = readingProgress(book,current(),viewer.pagesCount)?.label || "";
   el("prev").disabled = current() <= 1;
   el("next").disabled = current() >= viewer.pagesCount;
   if (!savedPosition) progress("第 " + current() + " 页");
@@ -546,8 +730,17 @@ el("rotate").onclick = () => {
 };
 el("prev").onclick = () => gotoPage(current() - 1);
 el("next").onclick = () => gotoPage(current() + 1);
-el("page").onchange = e => gotoPage(Number(e.target.value));
-el("page").onkeydown = e => { if (e.key === "Enter") { gotoPage(Number(e.target.value)); scroll.focus(); } };
+function jumpToPage(value) {
+  const page = Number(value);
+  if (page !== current()) jumps.remember();
+  gotoPage(page);
+}
+el("page").onchange = e => jumpToPage(e.target.value);
+el("page").onblur = e => { e.target.value = current(); };
+el("page").onkeydown = e => {
+  if (e.key === "Escape") { e.target.value = current(); e.stopPropagation(); scroll.focus(); }
+  if (e.key === "Enter") { jumpToPage(e.target.value); scroll.focus(); }
+};
 document.addEventListener("keydown", e => {
   if (el("ocrCorrection").open) return;
   if (e.key === "Escape") { closeCard(); setRegion(false); return; }
@@ -564,6 +757,7 @@ function refreshStatus() {
   if (!viewer.pagesCount) return;
   const key = ocrKey(current());
   el("ocrPageLabel").textContent = ocrCache.has(key) ? "重新识别本页" : "识别本页";
+  el("ocrPage").setAttribute("aria-label", el("ocrPageLabel").textContent);
   if (regionMode) say("拖动鼠标，框住要识别的文字（Esc 退出）");
   else if (ocrRequests.has(key)) say("正在识别第 " + current() + " 页…");
   else if (ocrCache.has(key)) say("第 " + current() + " 页 · 本地识别完成，可拖选文字");
@@ -721,7 +915,7 @@ async function performPageOcr(n, force = false) {
     if (force) {
       nav.invalidateOcr();
       correctionChannel.postMessage({ fingerprint:params.fingerprint, page:n });
-    }
+    } else nav.ocrReady(n,params.language);
     mountOcr(n); requests.delete(key);
     if (n === current()) refreshStatus();
   } catch (err) {
@@ -846,7 +1040,12 @@ bindFileDrops(window);
 
 onDocument(openBook);
 onError(say);
+let searchLanguage = settings.ocrLanguage;
 initSettings(translationChanged => {
+  if (searchLanguage !== settings.ocrLanguage) {
+    searchLanguage = settings.ocrLanguage;
+    nav.invalidateOcr();
+  }
   if (translationChanged) closeCard();
   for (const div of el("viewer").querySelectorAll(".page.hasOcr")) mountOcr(Number(div.dataset.pageNumber));
   refreshStatus(); considerAutoOcr();

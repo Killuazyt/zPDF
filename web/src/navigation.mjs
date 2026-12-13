@@ -15,7 +15,7 @@ function action(label, fn, title) {
 }
 const nextFrame = () => new Promise(resolve => setTimeout(resolve,0));
 
-export function initNavigation({viewer,bus,getEbook,getBook,getLanguage,say}) {
+export function initNavigation({viewer,bus,getEbook,getBook,getLanguage,say,beforeJump=()=>{}}) {
   const panel = document.getElementById("navigation"), toggle = document.getElementById("navigationToggle");
   panel.setAttribute("aria-label","图书导航");
   const title = element("strong","图书导航");
@@ -30,18 +30,20 @@ export function initNavigation({viewer,bus,getEbook,getBook,getLanguage,say}) {
   input.maxLength = 512; submit.type = "submit"; form.append(input,submit);
   const controls = element("div",null,"navControls"), state = element("p",null,"navState");
   state.setAttribute("role","status");
-  const previous = action("上一处",() => step(-1)), next = action("下一处",() => step(1));
+  const previous = action("上一处",() => step(-1),"上一处 (Shift+F3)"), next = action("下一处",() => step(1),"下一处 (F3)");
+  const position = element("span",null,"navPosition");
   const indexButton = action("识别待搜索页",() => launch(true));
   const stop = action("取消",cancelSearch);
-  const more = action("更多结果",() => { listStart = Math.min(listStart+40,Math.max(0,hits.length-1)); renderResults(); });
-  const back = action("前一组",() => {listStart = Math.max(0,listStart-40); renderResults();});
+  const more = action("更多结果",() => { listStart = Math.min(listStart+40,Math.max(0,hits.length-1)); renderResults(); list.scrollTop=0; });
+  const back = action("前一组",() => {listStart = Math.max(0,listStart-40); renderResults(); list.scrollTop=0;});
   const pager = element("div",null,"navControls"); pager.append(back,more);
-  controls.append(previous,next,indexButton,stop);
+  controls.append(previous,position,next,indexButton,stop);
   const list = element("div",null,"navResults");
   const searchBody = element("div",null,"navSearch"); searchBody.append(form,controls,state,list,pager);
   let tab = "outline", displayId = 0, runId = 0, jumpId = 0, delay;
   let cancelThumbs = () => {}, searchSource, language, hits = [], selected = -1, listStart = 0;
   let activePdf = new Map(), overlays = new Map(), lastQuery = "", busy = false;
+  let refreshPending = false, enterDirection = 0;
   const resultLimit = 5000;
 
   function clearHit() {
@@ -51,7 +53,8 @@ export function initNavigation({viewer,bus,getEbook,getBook,getLanguage,say}) {
     getEbook()?.clearSearchHit();
   }
   function abortRun() {
-    clearTimeout(delay); runId++; busy = false; stop.hidden = true;
+    clearTimeout(delay); runId++; busy = false; refreshPending = false; stop.hidden = true;
+    list.inert=false; enterDirection=0;
   }
   function close() {
     displayId++; abortRun(); cancelThumbs(); clearHit();
@@ -82,6 +85,14 @@ export function initNavigation({viewer,bus,getEbook,getBook,getLanguage,say}) {
   window.addEventListener("zpdf-panel",e => { if (e.detail !== "navigation" && !panel.hidden) close(); });
   toggle.onclick = () => panel.hidden ? show(tab) : close();
   form.onsubmit = event => { event.preventDefault(); launch(false); };
+  input.onkeydown = event => {
+    if (event.isComposing || event.key !== "Enter") return;
+    event.preventDefault();
+    const direction = event.shiftKey ? -1 : 1;
+    if (lastQuery === input.value && hits.length && !list.inert) step(direction);
+    else if (busy) enterDirection=direction;
+    else launch(false,{direction});
+  };
   input.oninput = () => {
     abortRun(); clearHit(); hits=[]; listStart=0; selected=-1; state.textContent=""; renderResults();
     if (input.value.trim()) delay = setTimeout(() => launch(false),350);
@@ -125,12 +136,15 @@ export function initNavigation({viewer,bus,getEbook,getBook,getLanguage,say}) {
       for (const item of branch) {
         const row = action(item.label || item.title || "未命名",async () => {
           try {
-            if (ebook) await ebook.go(item.href);
+            if (ebook) { beforeJump(); await ebook.go(item.href); }
             else {
               const dest = typeof item.dest === "string" ? await doc.getDestination(item.dest) : item.dest;
               if (!Array.isArray(dest)) { say("此目录项没有本书内的目标。"); return; }
               const number = (Number.isInteger(dest[0]) ? dest[0] : await doc.getPageIndex(dest[0])) + 1;
-              if (id === displayId) viewer.scrollPageIntoView({pageNumber:number,destArray:dest,ignoreDestinationZoom:true});
+              if (id === displayId) {
+                beforeJump();
+                viewer.scrollPageIntoView({pageNumber:number,destArray:dest,ignoreDestinationZoom:true});
+              }
             }
           } catch (e) { if (id === displayId) say(e.message); }
         });
@@ -183,20 +197,24 @@ export function initNavigation({viewer,bus,getEbook,getBook,getLanguage,say}) {
       } finally {rendering=false;}
     }
     for (let n=start+1;n<=end;n++) {
-      const row=action("",() => {viewer.currentPageNumber=n;},`转到第 ${n} 页`);
+      const row=action("",() => {beforeJump();viewer.currentPageNumber=n;},`转到第 ${n} 页`);
       row.dataset.page=n; row.append(element("span",null,"thumbImage"),element("span",String(n)));
       grid.append(row); observer.observe(row);
     }
   }
   function renderResults() {
     previous.disabled=next.disabled=!hits.length;
+    position.hidden=!hits.length;
+    position.textContent=(selected<0?"–":String(selected+1))+" / "+hits.length;
     stop.hidden=!busy;
     indexButton.hidden=busy || !searchSource?.missing.size || !input.value.trim() || tab!=="search";
     list.replaceChildren();
     hits.slice(listStart,listStart+40).forEach((hit,idx) => {
       const at=listStart+idx, row=action("",() => visit(at));
       row.setAttribute("aria-current",String(at===selected));
-      row.append(element("strong",hit.label),element("span",hit.snippet)); list.append(row);
+      const snippet=element("span");
+      snippet.append(hit.snippet.slice(0,hit.matchStart),element("mark",hit.snippet.slice(hit.matchStart,hit.matchEnd)),hit.snippet.slice(hit.matchEnd));
+      row.append(element("strong",hit.label),snippet); list.append(row);
     });
     pager.hidden=hits.length<=40; back.disabled=listStart===0; more.disabled=listStart+40>=hits.length;
   }
@@ -204,13 +222,21 @@ export function initNavigation({viewer,bus,getEbook,getBook,getLanguage,say}) {
     if (!hits.length) return;
     visit(selected<0 ? (delta>0 ? 0 : hits.length-1) : (selected+delta+hits.length)%hits.length);
   }
-  async function launch(includeMissing) {
-    abortRun(); clearHit(); const id=runId, book=getBook(), reader=getEbook(), doc=viewer.pdfDocument;
+  async function launch(includeMissing,{refresh=false,direction=0}={}) {
+    const prior=refresh && hits[selected], priorScroll=list.scrollTop;
+    abortRun();
+    if (!prior) clearHit();
+    const id=runId, book=getBook(), reader=getEbook(), doc=viewer.pdfDocument;
     if (!book || !reader && !doc) return;
     const query=compileQuery(input.value);
     hits=[]; selected=-1; listStart=0; lastQuery=input.value;
     if (!query) {state.textContent="";renderResults();return;}
-    busy=true; renderResults();
+    busy=true;
+    list.inert=refresh;
+    if (!refresh) {
+      state.textContent=includeMissing ? "正在识别待搜索页…" : "搜索中…";
+      renderResults(); list.scrollTop=0;
+    }
     const count=reader ? reader.sections.length : doc.numPages;
     let errors=0, lastPaint=0, total=0, cacheAvailable=true;
     let tail="", lastPageLength=0, lastSource;
@@ -243,7 +269,8 @@ export function initNavigation({viewer,bus,getEbook,getBook,getLanguage,say}) {
         } catch { if (id!==runId) return; tail=""; errors++; }
         if (performance.now()-lastPaint>150) {
           state.textContent=`${includeMissing?"识别并搜索":"搜索中"} ${n} / ${count} · ${total} 处`;
-          renderResults(); lastPaint=performance.now(); await nextFrame();
+          if (!refresh) renderResults();
+          lastPaint=performance.now(); await nextFrame();
         }
       }
       if (id!==runId) return;
@@ -254,7 +281,22 @@ export function initNavigation({viewer,bus,getEbook,getBook,getLanguage,say}) {
       state.textContent=(total ? `找到 ${total} 处` : "没有找到匹配文字")+limit+scope+pending+blank+
         (cacheAvailable ? "" : " · OCR 缓存不可用")+(errors ? ` · ${errors} 处读取失败` : "");
     } catch(e) { if (id===runId) state.textContent="搜索失败："+e.message; }
-    finally { if (id===runId) {busy=false;renderResults();} }
+    finally {
+      if (id===runId) {
+        busy=false; list.inert=false;
+        if (prior) {
+          selected=hits.findIndex(hit => hit.unit===prior.unit && hit.start===prior.start && hit.end===prior.end &&
+            hit.source===prior.source && hit.nextEnd===prior.nextEnd && hit.nextSource===prior.nextSource);
+          if (selected<0) clearHit();
+          else listStart=Math.floor(selected/40)*40;
+        }
+        renderResults();
+        if (refresh) list.scrollTop=priorScroll;
+        if (direction || enterDirection) step(enterDirection || direction);
+        enterDirection=0;
+        if (refreshPending) queueRefresh();
+      }
+    }
   }
   function paintPdf(unit,scrollToHit=false) {
     const quads=activePdf.get(unit), view=viewer.getPageView(unit-1);
@@ -318,7 +360,7 @@ export function initNavigation({viewer,bus,getEbook,getBook,getLanguage,say}) {
     activeRow?.scrollIntoView({block:"nearest"});
     try {
       const reader=getEbook();
-      if (reader) await reader.showSearchHit(hit.unit-1,hit,()=>id===jumpId);
+      if (reader) { beforeJump(); await reader.showSearchHit(hit.unit-1,hit,()=>id===jumpId); }
       else {
         const doc=viewer.pdfDocument;
         const quads=await searchSource.quads(hit.unit,hit);
@@ -328,6 +370,7 @@ export function initNavigation({viewer,bus,getEbook,getBook,getLanguage,say}) {
         const view=viewer.getPageView(hit.unit-1);
         if (!view) return;
         if (!view.pdfPage) view.setPdfPage(page);
+        beforeJump();
         viewer.currentPageNumber=hit.unit;
         activePdf.set(hit.unit,quads);
         if (nextQuads) {activePdf.set(hit.unit+1,nextQuads);paintPdf(hit.unit+1);}
@@ -336,9 +379,20 @@ export function initNavigation({viewer,bus,getEbook,getBook,getLanguage,say}) {
     } catch(e) { if (id===jumpId) say("无法定位："+e.message); }
   }
   reset();
+  function queueRefresh() {
+    // Avoid interrupting OCR batches or re-reading a whole book per page.
+    clearTimeout(delay);
+    delay=setTimeout(() => launch(false,{refresh:true}),120);
+  }
+  function ocrReady(page,lang) {
+    if (!searchSource || lang!==language || searchSource.cached.has(page) ||
+        panel.hidden || tab!=="search" || !input.value.trim() || lastQuery!==input.value) return;
+    if (busy) refreshPending=true;
+    else queueRefresh();
+  }
   function invalidateOcr() {
     searchSource = null;
     if (!panel.hidden && tab === "search" && input.value.trim()) launch(false);
   }
-  return {reset,close,bindFrame,invalidateOcr};
+  return {reset,close,bindFrame,invalidateOcr,ocrReady};
 }

@@ -27,8 +27,10 @@ export function* findMatches(text, query) {
   query.lastIndex = 0;
   for (let match; (match = query.exec(text));) {
     const start = match.index, end = start + match[0].length;
-    const snippet = text.slice(Math.max(0, start-25), Math.min(text.length, end+35)).replace(/\s+/gu," ").trim();
-    yield {start, end, snippet};
+    const before = text.slice(Math.max(0,start-25),start).replace(/\s+/gu," ").trimStart();
+    const found = match[0].replace(/\s+/gu," ");
+    const after = text.slice(end,end+35).replace(/\s+/gu," ").trimEnd();
+    yield {start,end,snippet:before+found+after,matchStart:before.length,matchEnd:before.length+found.length};
   }
 }
 

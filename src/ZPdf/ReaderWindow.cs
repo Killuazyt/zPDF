@@ -19,10 +19,13 @@ public sealed class ReaderWindow : Window
     private readonly WebView2 browser = new() { AllowExternalDrop = true };
     private readonly OcrService ocr = new();
     private readonly TranslationService translators = new();
+    private readonly QaService questions = new();
     private readonly ReadingLibrary library = new();
     private readonly CancellationTokenSource lifetime = new();
     private CancellationTokenSource documentLife = new();
     private Document? document;
+    private sealed record Question(string Id, CancellationTokenSource Stop);
+    private Question? activeQuestion;
     private int openVersion;
     private string? launchPath;
 
@@ -126,6 +129,7 @@ public sealed class ReaderWindow : Window
 
     private void ReleaseDocument()
     {
+        activeQuestion = null;
         documentLife.Cancel();
         documentLife.Dispose();
         documentLife = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
@@ -166,6 +170,33 @@ public sealed class ReaderWindow : Window
         return await Dispatcher.InvokeAsync(() => dialog.ShowDialog(this) == true ? dialog.FileName : null);
     }
 
+    private async Task<bool> ExportNotesAsync(JsonElement payload)
+    {
+        var book = SelectedBook(payload);
+        var text = Value(payload, "text");
+        if (!book.Parsed || string.IsNullOrWhiteSpace(text)) throw new InvalidOperationException("没有可导出的批注。");
+        var stem = Path.GetFileNameWithoutExtension(book.Path);
+        if (stem.Length > 100) stem = stem[..(char.IsHighSurrogate(stem[99]) ? 99 : 100)];
+        var dialog = new SaveFileDialog
+        {
+            Title = "导出书签与批注", Filter = "Markdown 文档 (*.md)|*.md",
+            FileName = stem + " - 阅读笔记.md", DefaultExt = ".md", OverwritePrompt = true
+        };
+        var destination = await Dispatcher.InvokeAsync(() => dialog.ShowDialog(this) == true ? dialog.FileName : null);
+        if (destination is null) return false;
+        if (!Path.GetExtension(destination).Equals(".md", StringComparison.OrdinalIgnoreCase))
+            throw new IOException("请选择以 .md 结尾的文件名。");
+        // Write alongside the destination so a failed export leaves the old file intact.
+        var temporary = Path.Combine(Path.GetDirectoryName(destination)!, $".zpdf-{Guid.NewGuid():N}.tmp");
+        try
+        {
+            await File.WriteAllTextAsync(temporary, text, lifetime.Token);
+            File.Move(temporary, destination, true);
+            return true;
+        }
+        finally { File.Delete(temporary); }
+    }
+
     private void Post(object value)
     {
         if (!lifetime.IsCancellationRequested)
@@ -175,6 +206,29 @@ public sealed class ReaderWindow : Window
     private static string? Value(JsonElement data, string name) =>
         data.ValueKind == JsonValueKind.Object && data.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String
             ? v.GetString() : null;
+
+    private async Task<object> AskAsync(JsonElement payload)
+    {
+        var book = SelectedBook(payload);
+        if (!book.Parsed) throw new InvalidOperationException("请等待图书打开后再提问。");
+        if (activeQuestion != null) throw new InvalidOperationException("已有回答正在生成，请先停止。");
+        var requestId = Value(payload, "requestId") ?? "";
+        if (!Guid.TryParseExact(requestId, "D", out _)) throw new ArgumentException("无效的问答请求。");
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(documentLife.Token);
+        var request = activeQuestion = new Question(requestId, stop);
+        try
+        {
+            var answer = await questions.AskAsync(payload, piece => Dispatcher.InvokeAsync(() =>
+            {
+                if (!stop.IsCancellationRequested && document == book && activeQuestion == request)
+                    Post(new { @event = "qa/delta", data = new { requestId, book.Fingerprint, text = piece } });
+            }).Task, stop.Token);
+            stop.Token.ThrowIfCancellationRequested();
+            if (document != book || activeQuestion != request) throw new OperationCanceledException();
+            return new { text = answer };
+        }
+        finally { if (activeQuestion == request) activeQuestion = null; }
+    }
 
     private async void OnMessage(object? sender, CoreWebView2WebMessageReceivedEventArgs e)
     {
@@ -216,6 +270,9 @@ public sealed class ReaderWindow : Window
                     break;
                 case "book/read":
                     result = await ReadBookAsync(payload);
+                    break;
+                case "notes/export":
+                    result = new { saved = await ExportNotesAsync(payload) };
                     break;
                 case "book/parsed":
                     var parsed = SelectedBook(payload);
@@ -304,6 +361,33 @@ public sealed class ReaderWindow : Window
                     break;
                 case "settings/test":
                     result = new { text = await translators.TestAsync(lifetime.Token) };
+                    break;
+                case "qa/profiles":
+                    result = questions.Profiles.List();
+                    break;
+                case "qa/save":
+                    result = questions.Profiles.Save(Value(payload, "id"), Value(payload, "name") ?? "", Value(payload, "baseUrl") ?? "",
+                        Value(payload, "model") ?? "", Value(payload, "secret"));
+                    break;
+                case "qa/select":
+                    result = questions.Profiles.Select(Value(payload, "id") ?? "");
+                    break;
+                case "qa/delete":
+                    result = questions.Profiles.Delete(Value(payload, "id") ?? "");
+                    break;
+                case "qa/test":
+                    result = new { text = await questions.TestAsync(Value(payload, "id") ?? "", lifetime.Token) };
+                    break;
+                case "qa/ask":
+                    result = await AskAsync(payload);
+                    break;
+                case "qa/stop":
+                    SelectedBook(payload);
+                    if (activeQuestion is {} running && running.Id == Value(payload, "requestId"))
+                    {
+                        activeQuestion = null;
+                        running.Stop.Cancel();
+                    }
                     break;
                 case "translate":
                     var source = SelectedBook(payload);

@@ -58,9 +58,13 @@ export function createPdfSearch(doc, fingerprint, language) {
   const cached = new Set(), missing = new Set(), unreadable = new Set();
   const textCache = new Map();
   let cacheLength = 0;
+  let syncId = 0;
   async function syncCache() {
+    const id = ++syncId;
     try {
       const pages = await rpc("ocr/cached-pages",{fingerprint,language});
+      if (id !== syncId) return false;
+      cached.clear();
       for (const page of pages) cached.add(page);
       return true;
     } catch { return false; } // Native text remains available without an OCR language pack.
@@ -80,6 +84,7 @@ export function createPdfSearch(doc, fingerprint, language) {
     let native;
     try {native=nativePageText(await pdfPage.getTextContent());}
     catch(error) {missing.add(page); throw error;}
+    unreadable.delete(page);
     if (nativeIsReadable(native.text)) missing.delete(page);
     else if (ocr || forceOcr) { unreadable.add(page); missing.delete(page); }
     else missing.add(page);

@@ -1,4 +1,5 @@
-import { addEntry, editEntry, listEntries, removeEntry } from "./annotation-store.mjs";
+import { addEntry, changeEntry, listEntries } from "./annotation-store.mjs";
+import { rpc } from "./bridge.mjs";
 import { ebookSelection, paintEbook, pdfBookmark, pdfSelection, projectRect } from "./annotation-anchors.mjs";
 
 const el = id => document.getElementById(id);
@@ -15,7 +16,23 @@ function button(text, action) {
   return node;
 }
 
-export function initAnnotations({ viewer, bus, say, getBook, getEbook, getLocation }) {
+// Excerpts and model replies are plain text. Keep embedded HTML and image
+// syntax inert in Markdown readers, including at the beginning of a line.
+export function notesMarkdown(title, entries) {
+  const escape = value => value.replace(/([\\`*_{}\[\]<>#+!|~$-])/gu, "\\$1").replace(/^(\d+)\./gmu, "$1\\.");
+  const oneLine = value => escape(value.replace(/\s+/gu," ").trim());
+  const parts = ["# " + oneLine(title)];
+  for (const entry of entries) {
+    const label = entry.kind === "bookmark" ? "书签" : "高亮";
+    parts.push("## " + label + " · " + oneLine(entry.label));
+    if (entry.title !== entry.label && entry.title !== entry.quote?.slice(0,70)) parts.push("**" + oneLine(entry.title) + "**");
+    if (entry.quote) parts.push(escape(entry.quote).replace(/^/gmu, "> "));
+    if (entry.note) parts.push(escape(entry.note).replace(/\r?\n/g,"  \n"));
+  }
+  return parts.join("\n\n") + "\n";
+}
+
+export function initAnnotations({ viewer, bus, say, getBook, getEbook, getLocation, beforeJump = () => {} }) {
   const panel = el("annotationsPanel"), toggle = el("annotationsToggle");
   const title = make("h2", "书签与批注");
   const heading = make("div", "", "annotationHeading");
@@ -27,7 +44,17 @@ export function initAnnotations({ viewer, bus, say, getBook, getEbook, getLocati
   const highlight = button("高亮选区", () => save("highlight"));
   highlight.title = "选中文字后保存高亮（Ctrl+Shift+H）";
   highlight.disabled = true;
-  tools.append(bookmark, highlight);
+  const exportButton = button("导出", exportNotes);
+  exportButton.title = "将本书全部书签、高亮和笔记导出为 Markdown";
+  tools.append(bookmark, highlight, exportButton);
+  const filter = make("input");
+  filter.type = "search"; filter.placeholder = "查找书签、原文或笔记";
+  filter.setAttribute("aria-label",filter.placeholder);
+  filter.oninput = renderList;
+  const undoBar = make("div","","annotationUndo");
+  const undo = button("撤销",restoreRemoved);
+  undoBar.append(make("span","已移除一条批注"),undo);
+  undoBar.hidden = true;
   const list = make("div", "", "annotationList");
   const editor = make("form", "", "annotationEditor");
   const titleLabel = make("label", "名称"), noteLabel = make("label", "笔记");
@@ -40,9 +67,9 @@ export function initAnnotations({ viewer, bus, say, getBook, getEbook, getLocati
   actions.append(submit, cancel);
   editor.append(titleLabel, noteLabel, actions);
   editor.hidden = true;
-  panel.replaceChildren(heading, tools, editor, list);
+  panel.replaceChildren(heading, tools, editor, filter, undoBar, list);
 
-  let fingerprint = "", entries = [], candidate, editing, lastChapter = "";
+  let fingerprint = "", entries = [], candidate, editing, removed, lastChapter = "";
   let loadSerial = 0, paintFrame = 0;
   const byPage = new Map();
   const changes = new BroadcastChannel("zpdf-annotation-changes");
@@ -60,7 +87,7 @@ export function initAnnotations({ viewer, bus, say, getBook, getEbook, getLocati
     if (event.detail !== "annotations") show(false);
   });
   panel.addEventListener("keydown", event => {
-    if (event.key === "Escape") { show(false); toggle.focus(); }
+    if (event.key === "Escape") { event.preventDefault(); show(false); toggle.focus(); }
   });
 
   function setCandidate(value) {
@@ -84,7 +111,7 @@ export function initAnnotations({ viewer, bus, say, getBook, getEbook, getLocati
       anchor = ebookSelection(range, loc);
       label = loc?.chapter;
     }
-    setCandidate(anchor ? { anchor, label, quote: quote.slice(0, 4000) } : null);
+    setCandidate(anchor ? { anchor, label, quote } : null);
   }
   function bindReader(doc, surface) {
     surface.addEventListener("pointerdown", () => setCandidate(null));
@@ -134,12 +161,16 @@ export function initAnnotations({ viewer, bus, say, getBook, getEbook, getLocati
     changes.postMessage(book);
     if (book === fingerprint) await refresh();
   }
-  async function save(kind) {
+  async function save(kind, source) {
     const book = fingerprint;
     if (!book) return;
     try {
-      const mark = kind === "highlight" ? candidate : currentBookmark();
+      const mark = source || (kind === "highlight" ? candidate : currentBookmark());
       if (!mark) { say(kind === "highlight" ? "请先在正文中划选要高亮的文字。" : "请等书页加载后再添加书签。"); return; }
+      if (kind === "highlight" && entries.some(entry => entry.kind === kind && entry.quote === mark.quote &&
+        JSON.stringify(entry.anchor) === JSON.stringify(mark.anchor))) {
+        say("这段文字已高亮。"); return;
+      }
       const entry = {
         ...mark, book, id: crypto.randomUUID(), kind, created: Date.now(), note: "",
         title: kind === "highlight" ? mark.quote.slice(0, 70) : mark.label,
@@ -152,6 +183,7 @@ export function initAnnotations({ viewer, bus, say, getBook, getEbook, getLocati
   async function jump(entry) {
     try {
       if (entry.book !== fingerprint) return;
+      beforeJump();
       if (isPdf()) {
         const doc = viewer.pdfDocument;
         const { page, point } = entry.anchor;
@@ -169,8 +201,11 @@ export function initAnnotations({ viewer, bus, say, getBook, getEbook, getLocati
     } catch (error) { say("无法定位：" + error.message); }
   }
   function edit(entry) {
+    if (editing && editing !== entry && (note.value !== editing.note || name.value !== editing.title) &&
+        !confirm("放弃正在编辑的批注草稿？")) return;
     editing = entry;
     editor.hidden = false; name.value = entry.title; note.value = entry.note;
+    panel.scrollTop = 0;
     note.focus();
   }
   editor.onsubmit = async event => {
@@ -178,40 +213,83 @@ export function initAnnotations({ viewer, bus, say, getBook, getEbook, getLocati
     const entry = editing;
     if (!entry) return;
     try {
-      const exists = await editEntry(entry.book, entry.id, name.value.trim() || entry.label, note.value.trim());
+      await changeEntry(entry, {title:name.value.trim() || entry.label, note:note.value.trim()});
       if (editing === entry) editing = null;
       await changed(entry.book);
-      if (entry.book === fingerprint) say(exists ? "已保存修改。" : "这条记录已被移除。");
+      if (entry.book === fingerprint) say("已保存修改。");
     } catch (error) { say("修改失败：" + error.message); }
   };
   async function remove(entry) {
+    if (editing?.id === entry.id && (name.value !== editing.title || note.value !== editing.note) &&
+        !confirm("放弃正在编辑的草稿并移除这条批注？")) return;
     try {
-      await removeEntry(entry.book, entry.id);
+      await changeEntry(entry,null);
+      if (entry.book === fingerprint) {
+        removed = entry; undoBar.hidden = false;
+        if (editing?.id === entry.id) editing = null;
+      }
       await changed(entry.book);
       if (entry.book === fingerprint) say("已移除。");
     } catch (error) { say("移除失败：" + error.message); }
   }
 
+  async function restoreRemoved() {
+    const entry = removed;
+    if (!entry || entry.book !== fingerprint) return;
+    undo.disabled = true;
+    try {
+      await addEntry(entry);
+      if (removed === entry) { removed = null; undoBar.hidden = true; }
+      await changed(entry.book);
+      if (entry.book === fingerprint) say("已恢复批注。");
+    } catch (err) { say("无法恢复批注：" + err.message); }
+    finally { undo.disabled = false; }
+  }
+  async function exportNotes() {
+    const book = fingerprint;
+    const title = el("docTitle").textContent;
+    exportButton.disabled = true;
+    try {
+      const rows = await listEntries(book);
+      if (!rows.length || book !== fingerprint) return;
+      const sections = new Map(getEbook()?.sections.map((item,i)=>[item.path,i]));
+      const unit = entry => entry.anchor.page ?? sections.get(entry.anchor.href) ?? Number.MAX_SAFE_INTEGER;
+      rows.sort((a,b) => unit(a) - unit(b) || a.created - b.created);
+      const result = await rpc("notes/export",{ fingerprint:book, text:notesMarkdown(title,rows) });
+      if (result?.saved && book === fingerprint) say("已导出 " + rows.length + " 条书签与批注。");
+    } catch (err) { if (book === fingerprint) say("导出失败：" + err.message); }
+    finally { exportButton.disabled = !entries.length; }
+  }
+
   function renderList() {
-    if (!entries.some(entry => entry.id === editing?.id)) editing = null;
     editor.hidden = !editing;
+    exportButton.disabled = !entries.length;
+    filter.hidden = !entries.length;
     list.replaceChildren();
     if (!entries.length) {
       list.append(make("p", "在当前位置添加书签，或选中正文后点击「高亮选区」。", "annotationEmpty"));
       return;
     }
+    const query = filter.value.toLowerCase().trim();
     for (const entry of entries) {
+      if (query && ![entry.title,entry.label,entry.quote,entry.note].some(text => text?.toLowerCase().includes(query))) continue;
       const row = make("article", "", "annotationItem");
       const meta = make("div", (entry.kind === "highlight" ? "高亮" : "书签") + " · " + entry.label, "annotationMeta");
       const go = button(entry.title, () => jump(entry));
       go.className = "annotationJump"; go.title = "定位到原文";
       row.append(meta, go);
-      if (entry.quote && entry.title !== entry.quote.slice(0, 70)) row.append(make("blockquote", entry.quote));
+      if (entry.quote && entry.title !== entry.quote) {
+        const full = make("details");
+        full.append(make("summary","查看原文"), make("blockquote",entry.quote));
+        full.open = !!query && entry.quote.toLowerCase().includes(query);
+        row.append(full);
+      }
       if (entry.note) row.append(make("p", entry.note));
       const controls = make("div", "", "annotationActions");
       controls.append(button("编辑", () => edit(entry)), button("移除", () => remove(entry)));
       row.append(controls); list.append(row);
     }
+    if (!list.childElementCount) list.append(make("p","没有匹配的书签或批注。","annotationEmpty"));
   }
 
   function paintPage(page) {
@@ -265,12 +343,27 @@ export function initAnnotations({ viewer, bus, say, getBook, getEbook, getLocati
 
   function reset() {
     loadSerial++; fingerprint = ""; lastChapter = ""; editing = null;
+    removed = null; undoBar.hidden = true; filter.value = "";
     entries = []; byPage.clear(); setCandidate(null);
     show(false); renderList();
   }
   return {
     open(info) { fingerprint = info.fingerprint; lastChapter = getLocation()?.href || ""; return refresh(); },
     reset,
+    highlight(source) {
+      if (source.fingerprint === fingerprint)
+        return save("highlight",{anchor:source.anchor,label:source.label,quote:source.text});
+    },
+    async saveQaNote(source, note, messageId, previous) {
+      if (!fingerprint || source?.fingerprint !== fingerprint || !source.anchor)
+        throw new Error("请先打开这段原文所属的书。");
+      if (!messageId || !note?.trim()) throw new Error("请填写要保存的笔记。");
+      const book = fingerprint;
+      if (previous) await changeEntry(previous,{title:previous.title,note:note.trim()});
+      else await addEntry({ book, id:"qa-" + messageId, kind:"highlight", created:Date.now(),
+        label:source.label, anchor:source.anchor, quote:source.text, title:source.text.slice(0,70), note:note.trim() });
+      await changed(book);
+    },
     chapterChanged(location) {
       if (lastChapter === location.href) return;
       lastChapter = location.href; setCandidate(null); schedulePaint();

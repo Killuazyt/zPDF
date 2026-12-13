@@ -135,12 +135,12 @@ public sealed class TranslationService
         return settings.Profiles.GetValueOrDefault(provider) ?? defaults;
     }
 
-    private static string NormalizeBase(string value)
+    internal static string NormalizeBase(string value)
     {
         if (!Uri.TryCreate(value, UriKind.Absolute, out var uri) || !string.IsNullOrEmpty(uri.UserInfo)
             || uri.Query.Length != 0 || uri.Fragment.Length != 0
             || !(uri.Scheme == "https" || uri.Scheme == "http" && uri.IsLoopback))
-            throw new ArgumentException("Base URL 需要使用 HTTPS，本机翻译服务可使用 HTTP。地址内请勿填写密钥或查询参数。");
+            throw new ArgumentException("Base URL 需要使用 HTTPS，本机服务可使用 HTTP。地址内请勿填写密钥或查询参数。");
         return uri.AbsoluteUri.TrimEnd('/');
     }
 
@@ -354,6 +354,7 @@ internal interface ICredentialStore
 {
     string? Read(string name);
     void Write(string name, string secret);
+    void Delete(string name);
 }
 
 internal sealed class WindowsCredentialStore : ICredentialStore
@@ -378,6 +379,15 @@ internal sealed class WindowsCredentialStore : ICredentialStore
     private static extern bool CredWrite(ref Credential credential, uint flags);
     [DllImport("advapi32.dll")]
     private static extern void CredFree(IntPtr credential);
+    [DllImport("advapi32.dll", EntryPoint = "CredDeleteW", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern bool CredDelete(string target, uint type, uint flags);
+
+    public void Delete(string name)
+    {
+        if (CredDelete(name, 1, 0)) return;
+        int error = Marshal.GetLastWin32Error();
+        if (error != 1168) throw new InvalidOperationException($"无法删除 Windows 凭据（{error}）。");
+    }
 
     public string? Read(string name)
     {

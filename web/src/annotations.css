@@ -3,7 +3,7 @@
   position: absolute;
   inset: 0 0 0 auto;
   z-index: 8;
-  width: min(310px, 43%);
+  width: min(344px, 43%);
   padding: 16px;
   overflow: auto;
   border-left: 1px solid var(--line);
@@ -11,7 +11,7 @@
   color: #293c30;
 }
 main:has(#annotationsPanel:not([hidden])) :is(#scroll, #ebookView) {
-  right: min(310px, 43%);
+  right: min(344px, 43%);
 }
 .annotationHeading, .annotationTools, .annotationActions {
   display: flex;
@@ -24,6 +24,12 @@ main:has(#annotationsPanel:not([hidden])) :is(#scroll, #ebookView) {
 .annotationTools { flex-wrap: wrap; }
 .annotationTools button { border: 1px solid var(--line); padding: 5px 9px; }
 .annotationTools button:first-child { border-color: #bed0be; color: #18563a; }
+#annotationsPanel > input { width:100%; margin-top:14px; font-size:13px; }
+.annotationUndo { display:flex; align-items:center; justify-content:space-between; margin-top:12px; background:var(--active); padding:3px 11px; border-radius:7px; font-size:13px; }
+.annotationUndo button,.annotationItem summary { color:var(--green); cursor:pointer; }
+.annotationItem summary { padding:5px 0; font-size:12px; }
+.annotationItem p { line-height:1.65; }
+.annotationItem .annotationJump { line-height:1.55; }
 .annotationEmpty, .annotationMeta { color: var(--muted); font-size: 12px; line-height: 1.6; }
 .annotationEmpty { margin-top: 20px; }
 .annotationItem { border-top: 1px solid var(--line); padding: 12px 0 8px; }

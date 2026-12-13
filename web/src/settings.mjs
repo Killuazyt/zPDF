@@ -1,4 +1,5 @@
 import { rpc } from "./bridge.mjs";
+import { showQaSettings } from "./qa-settings.mjs";
 const el = id => document.getElementById(id);
 export const settings = { provider: "compatible", target: "zh", ocrLanguage: "auto", auto: true, canTranslate: false };
 let changed, profileVersion = 0, original;
@@ -61,6 +62,7 @@ export async function showSettings() {
 }
 export function initSettings(onChange) {
   changed = onChange;
+  el("qaManage").onclick = showQaSettings;
   rpc("settings/get").then(s => { Object.assign(settings, s); changed(); }).catch(() => {});
   el("provider").onchange = () => loadProfile(el("provider").value);
   el("accessKeyId").oninput = el("baseUrl").oninput = updateHint;

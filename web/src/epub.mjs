@@ -2,6 +2,8 @@ import CFI from "./vendor/epubcfi.mjs";
 import { readPublication } from "./epub-archive.mjs";
 import { readBookBytes } from "./book.mjs";
 import { chapterText, rangeForMatch } from "./search-text.mjs";
+import { ebookContext } from "./qa-source.mjs";
+import { ebookTextRange } from "./annotation-anchors.mjs";
 export { getZip } from "./epub-archive.mjs";
 
 const allowed = new Set(("a abbr address article aside b bdi bdo blockquote br caption cite code col colgroup " +
@@ -20,6 +22,33 @@ const readStyle = `
   img, svg { max-width:100%; height:auto; } table { max-width:100%; }
   a { color:#28567c; } ::selection { background:#bddcef; }
   ::highlight(zpdf-search) { background:#ffcf68; color:#231b09; }
+  ::highlight(zpdf-qa-source) { background:#f8c86b; color:#271f0f; }
+  html[data-mode="paper"] { --sheet:#f5ead2; --ink:#433624; --link:#80562d; }
+  html[data-mode="dark"] { color-scheme:dark; --sheet:#202524; --ink:#e2e2d9; --link:#93cfbe; }
+  html:is([data-mode="paper"],[data-mode="dark"]) {
+    background:var(--sheet) !important; color:var(--ink) !important;
+  }
+  html:is([data-mode="paper"],[data-mode="dark"]) body,
+  html:is([data-mode="paper"],[data-mode="dark"]) body :not(svg,svg *) {
+    background-color:transparent !important; color:var(--ink) !important;
+  }
+  html:is([data-mode="paper"],[data-mode="dark"]) body a[data-chapter-link] { color:var(--link) !important; }
+  html[data-mode="dark"] ::selection { background:#3a685d; color:#fff; }
+  html[data-mode="dark"] ::highlight(zpdf-annotation) { background-color:#8d7032; color:white; }
+  html[data-typeface="serif"] { --book-face: Georgia,"STZhongsong","SimSun",serif; }
+  html[data-typeface="sans"] { --book-face: "Segoe UI","Microsoft YaHei",sans-serif; }
+  html[data-typeface="kai"] { --book-face: Georgia,"KaiTi","STKaiti",serif; }
+  html[data-typeface]:not([data-typeface="original"]) :is(body,p,li,blockquote,span,dt,dd,td,div,section) {
+    font-family:var(--book-face) !important;
+  }
+  html[data-leading="compact"] { --book-leading:1.45; }
+  html[data-leading="regular"] { --book-leading:1.8; }
+  html[data-leading="loose"] { --book-leading:2.15; }
+  html[data-leading]:not([data-leading="original"]) :is(body,p,li,blockquote,span,dt,dd,td,div,section) {
+    line-height:var(--book-leading) !important;
+  }
+  html[data-measure="narrow"] body { max-width:36em !important; margin-inline:auto !important; }
+  html[data-measure="wide"] body { max-width:64em !important; margin-inline:auto !important; }
 `;
 function addStyle(doc, text) {
   const style = doc.createElement("style");
@@ -127,19 +156,24 @@ function restore(doc, cfi) {
   } catch { /* A changed or obsolete locator falls back to the chapter start. */ }
 }
 const clampSize = value => Math.min(200,Math.max(70, Number(value) || 100));
+function layoutFor(value) {
+  return {
+    typeface:["serif","sans","kai"].includes(value?.typeface) ? value.typeface : "original",
+    leading:["compact","regular","loose"].includes(value?.leading) ? value.leading : "original",
+    measure:["narrow","wide"].includes(value?.measure) ? value.measure : "original",
+  };
+}
 
-export async function openEpub({info, data, container, signal, onFrame = () => {}, onLocation = () => {}, onSelection = () => {}, onError = () => {}}) {
+export async function openEpub({info, data, container, signal, mode = "light", beforeJump = () => {}, onFrame = () => {}, onLocation = () => {}, onSelection = () => {}, onError = () => {}}) {
   const key = "epub-position/" + info.fingerprint;
   let prior = {};
   try { prior = JSON.parse(localStorage.getItem(key)) || {}; } catch { /* Storage may be unavailable. */ }
   const pub = await readPublication(data ?? await readBookBytes(info, signal), signal);
   signal?.throwIfAborted();
   let size = clampSize(prior.fontSize), index = -1, frame, urls = [], renderId = 0, closed = false, scrollTimer;
+  let layout = layoutFor(prior.layout);
   const release = list => list.forEach(url => URL.revokeObjectURL(url));
-  function save() {
-    const doc = frame?.contentDocument, section = pub.sections[index];
-    if (!doc || !section) return;
-    const cfi = locate(doc, section.cfiBase);
+  function chapterAt(doc, section, containsHeading) {
     const entries = pub.chapters.filter(ch => ch.href.split("#")[0] === section.path);
     let active = entries.find(ch => ch.href === section.path);
     for (const entry of entries) {
@@ -148,9 +182,30 @@ export async function openEpub({info, data, container, signal, onFrame = () => {
       let fragment = entry.href.slice(hash + 1);
       try { fragment = decodeURIComponent(fragment); } catch { /* Literal fragment. */ }
       const target = doc.getElementById(fragment);
-      if (target && target.getBoundingClientRect().top < 12) active = entry;
+      if (target && containsHeading(target)) active = entry;
     }
-    const loc = {chapter:active?.label || section.label, href:section.path,
+    return active;
+  }
+  // Keep only plain text from this publication, bounded even for large archives.
+  const searchCache = new Map();
+  let searchLength = 0;
+  let lastCfi, width = container.clientWidth;
+  const resize = new ResizeObserver(() => {
+    if (!frame || !container.clientWidth || container.clientWidth === width) return;
+    width = container.clientWidth;
+    // Anchor the visible paragraph through side panel and window width changes.
+    if (lastCfi && frame.contentWindow.scrollY > 0) restore(frame.contentDocument,lastCfi);
+  });
+  resize.observe(container);
+  function save() {
+    const doc = frame?.contentDocument, section = pub.sections[index];
+    if (!doc || !section) return;
+    const cfi = locate(doc, section.cfiBase);
+    lastCfi = cfi;
+    const active = chapterAt(doc,section,target => target.getBoundingClientRect().top < 12);
+    const root = doc.scrollingElement, extent = root.scrollHeight-root.clientHeight;
+    const within = extent > 1 ? Math.min(1,Math.max(0,root.scrollTop/extent)) : undefined;
+    const loc = {chapter:active?.label || section.label, href:section.path,layout,within,
       tocHref:active?.href || section.path, cfi,cfiBase:section.cfiBase,fontSize:size,index,count:pub.sections.length};
     try { localStorage.setItem(key,JSON.stringify(loc)); } catch { /* Read-only profile. */ }
     onLocation(loc);
@@ -158,6 +213,7 @@ export async function openEpub({info, data, container, signal, onFrame = () => {
   }
   function clearFrame() {
     clearTimeout(scrollTimer);
+    lastCfi = null;
     frame?.remove();
     frame = null;
     release(urls); urls = [];
@@ -165,6 +221,7 @@ export async function openEpub({info, data, container, signal, onFrame = () => {
   function destroy() {
     if (closed) return;
     closed = true; renderId++;
+    resize.disconnect();
     save(); clearFrame();
     signal?.removeEventListener("abort", destroy);
     window.removeEventListener("pagehide", save);
@@ -197,6 +254,8 @@ export async function openEpub({info, data, container, signal, onFrame = () => {
         clearFrame();
         frame = nextFrame; nextFrame = null; urls = freshUrls; index = idx;
         const doc = frame.contentDocument;
+        doc.documentElement.dataset.mode = mode;
+        Object.assign(doc.documentElement.dataset,layout);
         onFrame(doc);
         doc.title = section.label;
         doc.documentElement.lang = content.lang;
@@ -213,8 +272,17 @@ export async function openEpub({info, data, container, signal, onFrame = () => {
           const sel = doc.getSelection();
           const text = sel?.toString().trim();
           if (!text || !sel.rangeCount) { onSelection("",null); return; }
-          const rect = sel.getRangeAt(0).getBoundingClientRect(), host = ownFrame.getBoundingClientRect();
-          onSelection(text,new DOMRect(host.left+rect.left,host.top+rect.top,rect.width,rect.height));
+          const range = sel.getRangeAt(0).cloneRange();
+          const rect = range.getBoundingClientRect(), host = ownFrame.getBoundingClientRect();
+          onSelection(text,new DOMRect(host.left+rect.left,host.top+rect.top,rect.width,rect.height), () => {
+            if (closed || frame !== ownFrame) return null;
+            const anchor = {href:section.path,cfi:""};
+            const textRange = ebookTextRange(range);
+            try { anchor.cfi = new CFI(textRange,section.cfiBase).toString(); } catch { /* Keep a chapter locator. */ }
+            const start = textRange.cloneRange(); start.collapse(true);
+            const chapter = chapterAt(doc,section,target => start.comparePoint(target,0) <= 0);
+            return {text,anchor,label:chapter?.label || section.label,...ebookContext(doc,textRange)};
+          });
         };
         doc.addEventListener("pointerup", () => setTimeout(report));
         doc.addEventListener("keyup", event => {
@@ -224,7 +292,7 @@ export async function openEpub({info, data, container, signal, onFrame = () => {
         doc.addEventListener("selectionchange", () => { if (doc.getSelection()?.isCollapsed) report(); });
         doc.addEventListener("click", event => {
           const link = event.target.closest?.("a[data-chapter-link]");
-          if (link) { event.preventDefault(); go(link.dataset.chapterLink).catch(e => onError(e.message)); }
+          if (link) { event.preventDefault(); beforeJump(); go(link.dataset.chapterLink).catch(e => onError(e.message)); }
         });
         doc.addEventListener("scroll", () => {
           onSelection("",null);
@@ -256,10 +324,44 @@ export async function openEpub({info, data, container, signal, onFrame = () => {
     signal?.throwIfAborted();
   } catch (error) { destroy(); throw error; }
   return {title:pub.title || info.name, chapters:pub.chapters, getCover:pub.getCover, go, destroy,
+    currentAnchor() {
+      const section = pub.sections[index];
+      if (!frame || !section) return null;
+      const cfi = frame.contentWindow.scrollY > 0 ? locate(frame.contentDocument,section.cfiBase) : "";
+      return {href:section.path,cfi};
+    },
     sections: pub.sections.map(({path,label}) => ({path,label})),
+    async revealSource(anchor, isCurrent = () => true) {
+      const target = pub.sections.findIndex(s => s.path === anchor.href);
+      if (target < 0) throw Error("当前书中找不到来源章节。");
+      if (target !== index) await go(anchor.href,anchor.cfi,isCurrent);
+      else renderId++;
+      if (closed || !isCurrent() || target !== index) return "";
+      const doc = frame.contentDocument, win = frame.contentWindow;
+      let range;
+      try { if (anchor.cfi) range = new CFI(anchor.cfi).toRange(doc); } catch { /* Fall back to chapter start. */ }
+      if (!range || range.collapsed || !range.getBoundingClientRect().height) {
+        win.scrollTo(0,0); return "已定位到来源章节。";
+      }
+      win.scrollBy(0,range.getBoundingClientRect().top - win.innerHeight*.32);
+      const highlight = new win.Highlight(range), marks = win.CSS.highlights;
+      marks.set("zpdf-qa-source",highlight);
+      setTimeout(() => { if (marks.get("zpdf-qa-source") === highlight) marks.delete("zpdf-qa-source"); },2400);
+      return "已定位到原文。";
+    },
+    setMode(value) {
+      mode = value;
+      if (frame) frame.contentDocument.documentElement.dataset.mode = mode;
+    },
     async searchText(sectionIndex) {
+      if (searchCache.has(sectionIndex)) return searchCache.get(sectionIndex);
       const source = await pub.xml(pub.sections[sectionIndex].path);
-      return chapterText(source.getElementsByTagNameNS("*","body")[0]).text;
+      const text = chapterText(source.getElementsByTagNameNS("*","body")[0]).text;
+      if (!searchCache.has(sectionIndex) && searchLength+text.length <= 4_000_000) {
+        searchCache.set(sectionIndex,text);
+        searchLength += text.length;
+      }
+      return text;
     },
     clearSearchHit() { frame?.contentWindow.CSS.highlights.delete("zpdf-search"); },
     async showSearchHit(sectionIndex, hit, isCurrent) {
@@ -275,9 +377,17 @@ export async function openEpub({info, data, container, signal, onFrame = () => {
     },
     previous:() => index > 0 && go(pub.sections[index-1].path),
     next:() => index < pub.sections.length-1 && go(pub.sections[index+1].path),
+    setLayout(options) {
+      if (!frame) return;
+      const doc = frame.contentDocument;
+      const cfi = frame.contentWindow.scrollY > 0 ? locate(doc,pub.sections[index].cfiBase) : "";
+      layout = layoutFor(options);
+      Object.assign(doc.documentElement.dataset,layout);
+      restore(doc,cfi); save();
+    },
     setFontSize(value) {
       if (!frame) return;
-      const doc = frame.contentDocument, cfi = locate(doc,pub.sections[index].cfiBase);
+      const doc = frame.contentDocument, cfi = frame.contentWindow.scrollY > 0 ? locate(doc,pub.sections[index].cfiBase) : "";
       size = clampSize(value);
       doc.documentElement.style.zoom = size+"%";
       restore(doc,cfi); save();

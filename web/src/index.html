@@ -4,12 +4,14 @@
   <meta charset="utf-8">
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; frame-src 'self' blob:; style-src 'self' 'unsafe-inline' blob:; font-src 'self' blob: data:; img-src 'self' blob: data:; connect-src 'self' blob: data:; base-uri 'none'; form-action 'none'">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <meta name="color-scheme" content="light">
+  <meta name="color-scheme" content="light dark">
   <title>zPDF 阅读器</title>
   <link rel="stylesheet" href="./vendor/pdf_viewer.css">
   <link rel="stylesheet" href="./reader.css">
   <link rel="stylesheet" href="./navigation.css">
   <link rel="stylesheet" href="./annotations.css">
+  <link rel="stylesheet" href="./qa-panel.css">
+  <link rel="stylesheet" href="./appearance.css">
 </head>
 <body>
   <svg xmlns="http://www.w3.org/2000/svg" class="symbols" aria-hidden="true">
@@ -23,6 +25,8 @@
     <symbol id="i-rotate" viewBox="0 0 24 24"><path d="M19 9a7.5 7.5 0 1 0 0 7M19 4v5h-5"/></symbol>
     <symbol id="i-scan" viewBox="0 0 24 24"><path d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5m4-6h8m-8 5h6"/></symbol>
     <symbol id="i-frame" viewBox="0 0 24 24"><path stroke-dasharray="3 3" d="M4 4h16v16H4z"/></symbol>
+    <symbol id="i-focus" viewBox="0 0 24 24"><path d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5M8 10h8m-8 4h6"/></symbol>
+    <symbol id="i-return" viewBox="0 0 24 24"><path d="m9 4-5 5 5 5M4 9h10a5 5 0 0 1 0 10h-3"/></symbol>
     <symbol id="i-type" viewBox="0 0 24 24"><path d="M4 5h16M12 5v14m-4 0h8"/></symbol>
     <symbol id="i-x" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
     <symbol id="i-translate" viewBox="0 0 24 24"><path d="M3 6h12m-6-3v3m-4 4c2 3 4 5 7 6M13 6c-.8 4.5-4 8-9 11m10 3 4-10 4 10m-6.5-3h5"/></symbol>
@@ -31,8 +35,15 @@
   <header>
     <button id="aboutBtn" class="brand" title="版本与更新" aria-label="版本与更新" aria-haspopup="dialog"><img class="mark" src="./zpdf-mark.png" alt=""></button>
     <button id="home" title="返回阅读首页" hidden><svg><use href="#i-book"/></svg>书架</button>
-    <span class="divider"></span><span id="docTitle">阅读首页</span>
+    <span class="divider"></span><span id="docTitle">我的书架</span>
     <div class="flex"></div>
+    <button id="focusRead" title="专注阅读（F11）" aria-label="专注阅读"><svg><use href="#i-focus"/></svg><span>专注</span></button>
+    <label id="keepColors" hidden title="本书的 PDF 页面保留原始颜色，适合查看插图和图表"><input type="checkbox" id="originalColors">页面原色</label>
+    <div id="appearance" role="group" aria-label="阅读配色">
+      <button data-mode="light" aria-label="浅色" title="浅色"></button>
+      <button data-mode="paper" aria-label="暖纸" title="暖纸"></button>
+      <button data-mode="dark" aria-label="深色" title="深色"></button>
+    </div>
     <button id="openTop"><svg><use href="#i-folder"/></svg>打开文件</button>
     <button id="settingsBtn"><svg><use href="#i-sliders"/></svg>设置</button>
   </header>
@@ -57,6 +68,13 @@
       <button id="chapterNext" class="icon" title="下一章" aria-label="下一章"><svg><use href="#i-right"/></svg></button>
       <label for="fontSize">字号</label>
       <select id="fontSize" aria-label="正文字号"><option>80%</option><option>90%</option><option selected>100%</option><option>110%</option><option>125%</option><option>150%</option><option>175%</option><option>200%</option></select>
+      <button id="textLayout" popovertarget="layoutOptions" title="本书排版">排版</button>
+      <div id="layoutOptions" popover role="group" aria-label="本书排版">
+        <div><strong>本书排版</strong><button id="layoutReset">恢复默认</button></div>
+        <label>正文字体<select id="typeface"><option value="original">原书字体</option><option value="serif">宋体</option><option value="sans">黑体</option><option value="kai">楷体</option></select></label>
+        <label>行距<select id="leading"><option value="original">原书行距</option><option value="compact">紧凑</option><option value="regular">适中</option><option value="loose">宽松</option></select></label>
+        <label>正文宽度<select id="measure"><option value="original">默认</option><option value="narrow">窄</option><option value="wide">宽</option></select></label>
+      </div>
     </div>
     <div class="flex"></div>
     <label class="translationToggle"><input id="enableTranslation" type="checkbox">启用翻译</label>
@@ -69,15 +87,18 @@
   <main>
     <section id="empty" aria-label="阅读首页">
       <div id="welcome">
-        <img class="welcomeMark" src="./zpdf-mark.png" alt="">
+        <img class="welcomeMark" src="./reading-desk.webp" alt="">
         <h1>打开一本书</h1>
         <p>拖入 PDF、EPUB、TXT、MOBI 或 AZW3 开始阅读。</p>
         <button id="openMain" class="primary"><svg><use href="#i-folder"/></svg>选择文件</button>
       </div>
       <div id="library" hidden>
-        <h1>继续阅读</h1>
         <div id="continueBook"></div>
-        <div class="libraryHeading"><h2>近期阅读</h2><button id="clearRecent">清空近期</button></div>
+        <div class="libraryHeading">
+          <h2 id="shelfHeading">近期阅读</h2>
+          <label class="shelfSearch"><svg aria-hidden="true"><use href="#i-search"/></svg><input id="shelfFilter" type="search" placeholder="搜索书名或格式" aria-label="搜索书名或格式"></label>
+          <button id="clearRecent">清空近期</button>
+        </div>
         <div id="recentBooks"></div>
       </div>
     </section>
@@ -86,14 +107,26 @@
     <aside id="navigation" aria-label="导航与搜索" hidden></aside>
     <aside id="annotationsPanel" aria-label="书签与批注" hidden></aside>
   </main>
-  <footer><span class="dot"></span><span id="status" role="status">本地阅读</span></footer>
+  <footer>
+    <span class="dot"></span><span id="status" role="status">本地阅读</span><span class="flex"></span>
+    <button id="jumpBack" hidden><svg><use href="#i-return"/></svg><span>返回上处</span></button>
+    <button id="jumpForward" hidden>前进<svg><use href="#i-return"/></svg></button>
+    <span id="readingProgress"></span><button id="exitFocus" title="退出专注阅读（Esc）">退出专注</button>
+  </footer>
   <section id="card" aria-label="划词翻译" hidden>
     <div class="cardHeading"><svg><use href="#i-type"/></svg><strong id="cardTitle">划词翻译</strong><span class="flex"></span><button id="closeCard" class="icon" title="关闭" aria-label="关闭"><svg><use href="#i-x"/></svg></button></div>
     <label for="source">原文</label>
     <textarea id="source" rows="3" spellcheck="false"></textarea>
     <div class="translationHead" id="translationHead"><label>译文</label><button id="copy" class="icon" title="复制译文" aria-label="复制译文" disabled><svg><use href="#i-copy"/></svg></button></div>
     <div id="result" aria-live="polite"></div>
-    <div class="cardActions"><button id="cardConfig">翻译设置</button><button id="correctOcr" hidden>纠正识别</button><button id="copySource" hidden><svg><use href="#i-copy"/></svg>复制原文</button><button id="translate" class="primary"><svg><use href="#i-translate"/></svg>翻译</button></div>
+    <div class="cardActions">
+      <button id="copySource" title="复制原文"><svg><use href="#i-copy"/></svg>复制</button>
+      <button id="highlightSelection" title="高亮选区（Ctrl+Shift+H）" hidden>高亮</button>
+      <button id="askSelection" hidden>问 AI</button>
+      <button id="correctOcr" hidden>纠正识别</button>
+      <button id="cardConfig" class="icon" title="翻译设置" aria-label="翻译设置"><svg><use href="#i-sliders"/></svg></button>
+      <button id="translate" class="primary"><svg><use href="#i-translate"/></svg>翻译</button>
+    </div>
   </section>
   <dialog id="ocrCorrection" aria-labelledby="ocrCorrectionTitle"><form id="ocrCorrectionForm">
     <div class="dialogHeader"><h2 id="ocrCorrectionTitle">纠正识别文字</h2><button id="closeOcrCorrection" type="button" class="icon" aria-label="关闭纠错"><svg><use href="#i-x"/></svg></button></div>
@@ -105,7 +138,12 @@
     <div class="aboutBody">
       <div class="aboutApp"><img src="./zpdf-mark.png" alt=""><div><strong>zPDF 阅读器</strong><p>当前版本 <span id="aboutVersion">__ZPDF_VERSION__</span></p></div></div>
       <h3>本版更新</h3>
-      <ul><li>沿扫描文字拖动时，选框会根据字迹和行距贴合当前行。</li><li>小字行首或行尾疑似漏字时，会用更高分辨率复核选区。</li><li>改进短行末尾和双栏正文的划词与复制。</li></ul>
+      <ul>
+        <li>书架可按书名或格式查找，封面旁显示阅读进度。</li>
+        <li>新增暖纸、深色和专注阅读（F11）。电子书可以按书调整字体、行距和正文宽度。</li>
+        <li>搜索自动纳入新识别的页面。划选可直接高亮，批注支持查找、撤销移除和 Markdown 导出。</li>
+        <li>问答支持切换草稿、选择是否附上历史和复制回答。再次摘录时会打开上次编辑的笔记。</li>
+      </ul>
       <p id="updateStatus" role="status" aria-live="polite"></p>
     </div>
     <div class="dialogActions"><button id="releasePage">GitHub 发布页 ↗</button><button class="primary" id="checkUpdate">检查更新</button></div>
@@ -113,6 +151,7 @@
   <dialog id="settings"><form id="configForm" autocomplete="off">
     <div class="dialogHeader"><h2>阅读设置</h2><button id="closeSettings" type="button" class="icon" title="关闭" aria-label="关闭设置"><svg><use href="#i-x"/></svg></button></div>
     <div class="fields">
+      <div class="qaSettingsEntry"><h3>选段问答</h3><button type="button" id="qaManage">管理问答模型</button></div>
       <h3>翻译服务</h3>
       <label>服务提供方<select id="provider"><option value="compatible">OpenAI 兼容接口</option><option value="aliyun">阿里云机器翻译</option><option value="tencent">腾讯混元翻译</option></select></label>
       <label id="baseField">API Base URL<input id="baseUrl" type="url" placeholder="https://api.openai.com/v1"></label>
@@ -127,6 +166,22 @@
     </div>
     <div class="dialogActions"><button id="test" type="button">测试已保存配置</button><button type="submit" class="primary">保存设置</button></div>
   </form></dialog>
+  <dialog id="qaSettings" aria-labelledby="qaSettingsTitle">
+    <form id="qaModelForm" autocomplete="off">
+      <div class="dialogHeader"><h2 id="qaSettingsTitle">问答模型</h2><button id="qaSettingsClose" type="button" class="icon" aria-label="关闭问答模型设置"><svg><use href="#i-x"/></svg></button></div>
+      <div class="fields">
+        <label>已保存的模型<select id="qaProfiles"></select></label>
+        <label>服务模板<select id="qaPreset"><option value="custom">自定义兼容接口</option><option value="bailian">阿里云百炼（北京）</option><option value="deepseek">DeepSeek</option><option value="ollama">本机 Ollama</option></select></label>
+        <label>显示名称<input id="qaName" required maxlength="80" placeholder="例如：我的精读助手"></label>
+        <label>API 地址<input id="qaUrl" type="url" required spellcheck="false" placeholder="https://example.com/v1"></label>
+        <label>模型 ID<input id="qaModelId" required spellcheck="false" placeholder="填写服务提供方的模型 ID"></label>
+        <label>API Key<input id="qaKey" type="password" autocomplete="new-password" spellcheck="false"></label>
+        <p id="qaPresetHint"></p>
+        <p id="qaConfigStatus" role="status"></p>
+      </div>
+      <div class="dialogActions"><button id="qaDeleteModel" type="button">删除</button><button id="qaTestModel" type="button" title="向此模型发送固定测试短句，不包含书中内容">保存并测试</button><button id="qaSaveModel" type="submit" class="primary">保存并返回</button></div>
+    </form>
+  </dialog>
   <script type="module" src="./app.mjs"></script>
 </body>
 </html>

@@ -16,6 +16,15 @@ main:has(#navigation:not([hidden])) :is(#scroll,#ebookView) { left:min(286px,38v
 .navTabs button[aria-pressed="true"], .navResults button[aria-current="true"] { background:#dfebde; color:#174d32; }
 .navBody { flex: 1; overflow: auto; min-height: 0; padding: 10px; scrollbar-gutter:stable; }
 .navOutline, .navResults { display: grid; gap: 3px; }
+.navSearch { height:100%; display:flex; flex-direction:column; }
+.navBody:has(.navSearch) { padding-right:3px; scrollbar-gutter:auto; }
+.navSearch > :not(.navResults) { flex:none; margin-right:7px; }
+.navResults { min-height:0; overflow:auto; scrollbar-gutter:stable; align-content:start; }
+.navResults mark { background:#ffe2a1; color:#49310d; border-radius:3px; }
+.navPosition { color:var(--muted); font-size:12px; font-variant-numeric:tabular-nums; text-align:center; }
+.navControls { justify-content:space-between; }
+.navSearch .navState { margin-block:2px 7px; }
+.navSearch .navState:empty { display:none; }
 .navOutline button, .navResults button { text-align:start; white-space:normal; overflow-wrap:anywhere; justify-content:start; }
 .navState { color:var(--muted); font-size:12px; line-height:1.6; }
 .navQuery input { min-width:0; flex:1; }

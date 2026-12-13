@@ -1,5 +1,5 @@
-import { initAnnotations } from "/annotations.mjs";
-import { listEntries } from "/annotation-store.mjs";
+import { initAnnotations, notesMarkdown } from "/annotations.mjs";
+import { listEntries, changeEntry } from "/annotation-store.mjs";
 import { bindOcrSelection } from "/ocr-selection.mjs";
 
 async function waitFor(test, message) {
@@ -62,6 +62,18 @@ export async function checkAnnotations(expect, openEpub) {
   find("我的高亮").closest("article").querySelector(".annotationActions button:last-child").click();
   await waitFor(() => panel.querySelectorAll(".annotationItem").length === 1, "remove one highlight independently");
   expect((await listEntries(info.fingerprint))[0]?.kind === "bookmark" && !painted(), "deletion clears persisted highlight and its appearance");
+  find("撤销").click();
+  await waitFor(() => find("我的高亮") && painted(), "undo restores the original quote and range");
+  const filter=panel.querySelector('input[type="search"]');
+  filter.value="阅读笔记"; filter.dispatchEvent(new Event("input"));
+  expect(panel.querySelectorAll(".annotationItem").length===1 && find("我的高亮"),"search notes and excerpts");
+  const entries=await listEntries(info.fingerprint), old=entries.find(e=>e.note);
+  const exported=notesMarkdown("笔记\n<img> ![x](file)",entries);
+  expect(exported.includes("阅读笔记") && exported.includes("书签") && !exported.includes("<img>") &&
+    !exported.includes("![x]") && !exported.includes(info.fingerprint),"export all entries as plain excerpts without active markup or book ID");
+  await changeEntry(old,{...old,note:"另一窗口的改动"});
+  const stale = await changeEntry(old,null).then(()=>false,()=>true);
+  expect(stale && (await listEntries(info.fingerprint)).some(e=>e.note==="另一窗口的改动"),"stale window cannot delete someone else's edit");
   close();
   await checkPdfAnnotations(expect);
   checkOcrMarginSelection(expect);
@@ -167,6 +179,7 @@ function pdfFixture() {
 }
 
 async function checkPdfAnnotations(expect) {
+  const {pdfRangeSource,revealPdfSource} = await import("/qa-source.mjs");
   const { getDocument, GlobalWorkerOptions, AnnotationMode } = await import("/vendor/pdf.min.mjs");
   const { PDFViewer, EventBus } = await import("/vendor/pdf_viewer.mjs");
   const css = document.createElement("link");
@@ -197,6 +210,9 @@ async function checkPdfAnnotations(expect) {
   const range = document.createRange();
   range.setStart(span(1).firstChild,2); range.setEnd(span(2).firstChild,8);
   document.getSelection().removeAllRanges(); document.getSelection().addRange(range);
+  const source = pdfRangeSource(viewer,range,document.getSelection().toString());
+  expect(source.label==="第 1–2 页" && source.before==="A" && source.after==="PDF passage",
+    "cross-page QA source and surrounding fragments from native PDF text");
   host.dispatchEvent(new KeyboardEvent("keyup",{key:"Shift"}));
   const save = label => Array.from(panel.querySelectorAll("button")).find(b => b.textContent === label).click();
   save("高亮选区");
@@ -215,6 +231,11 @@ async function checkPdfAnnotations(expect) {
     return expected.width > 1 && ["left","right","top","bottom"].every(edge=>Math.abs(actual[edge]-expected[edge])<2);
   };
   await waitFor(realign,"rotated and scaled PDF highlight remains on the exact text");
+  expect((await revealPdfSource(viewer,source.anchor,()=>true)).includes("原文"),"source jumps back across pages");
+  const flash=view(2).div.querySelector(".qaSourceFlash i"), saved=view(2).div.querySelector(".savedHighlightLayer i");
+  expect(flash && ["left","top","width","height"].every(prop=>flash.style[prop]===saved.style[prop]),
+    "source geometry reprojects at the new zoom and rotation");
+  viewer.currentPageNumber = 2;
   save("添加书签");
   await waitFor(async()=> (await listEntries(info.fingerprint)).length===2,"PDF bookmark");
   viewer.currentPageNumber = 1;

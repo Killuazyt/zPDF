@@ -1,0 +1,69 @@
+main { --qa-width: min(385px, 42vw); }
+#qaPanel {
+  position: absolute; inset: 0 0 0 auto; z-index: 8; width: var(--qa-width);
+  display: flex; flex-direction: column; min-height: 0;
+  border-left: 1px solid var(--line); background: var(--paper);
+}
+main:has(#qaPanel:not([hidden])) :is(#scroll,#ebookView) { right: var(--qa-width); }
+#qaToggle[aria-expanded="true"] { background: #dfebde; color: #174d32; }
+.qaHeading,.qaSessions,.qaModels,.qaActions,.qaSourceHeading {
+  display: flex; gap: 7px; align-items: center;
+}
+.qaHeading,.qaSourceHeading,.qaActions { justify-content: space-between; }
+.qaHeading { padding: 10px 14px 3px; }
+.qaHeading h2 { margin: 0; font-size: 17px; }
+.qaHeading button { font-size: 20px; }
+.qaSessions { border-bottom: 1px solid var(--line); padding: 4px 14px 9px; }
+.qaSessions select,.qaModels select { flex: 1; min-width: 0; }
+.qaSessions button,.qaModels button,.qaSourceHeading button { padding: 4px 7px; font-size: 12px; }
+#qaBody { flex: 1; min-height: 64px; padding: 15px 17px; overflow-y: auto; overflow-wrap: anywhere; }
+#qaEmpty,#qaHistoryInfo,#qaDestination,.qaTurnStatus,.qaModels label,.qaSessions button { color: var(--muted); }
+#qaEmpty { margin: 5px 0; font-size: 13px; }
+.qaSourceHeading strong { flex:none; font-size: 13px; }
+.qaSourceHeading button { display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; color:var(--green); }
+#qaSelection,#qaContextPreview p,.qaReplyText,.qaUserText { white-space: pre-wrap; overflow-wrap: anywhere; }
+#qaSelection {
+  border-left: 3px solid #82a489; margin: 6px 0; padding: 5px 10px;
+  background: #f0f3ec; max-height: 9em; overflow-y: auto; line-height: 1.55;
+}
+#qaContextLabel { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; }
+#qaContextLabel input { accent-color: var(--green); }
+#qaContextPreview { margin-top: 6px; font-size: 13px; padding: 8px 10px; border: 1px solid var(--line); }
+#qaContextPreview p { max-height: 8em; overflow: auto; margin: 3px 0 8px; }
+#qaMessages article { margin-top: 14px; }
+.qaUserText { width:fit-content; margin:0 0 14px auto; max-width:92%; padding:10px 13px; border-radius:13px 13px 3px 13px; line-height:1.6; background:var(--active); }
+#qaMessages small { display: block; color: var(--muted); overflow-wrap: anywhere; }
+.qaReplyText { margin-top: 8px; line-height: 1.8; user-select: text; }
+.qaReplyText .qaSubheading { font-size:1.08em; color:var(--green); }
+.qaReplyText code { background:var(--wash); border:1px solid var(--line); border-radius:4px; padding:1px 4px; font-size:.93em; }
+.qaTurnStatus { margin: 6px 0; font-size: 12px; }
+.qaTurnStatus:empty { display: none; }
+.qaSaveNote,.qaRetry,.qaReplySource,.qaCopy { padding: 5px 3px; margin: 6px 7px 0 0; color: var(--green); font-size: 12px; }
+.qaReplySource { display:inline-block; max-width:100%; overflow:hidden; text-overflow:ellipsis; vertical-align:bottom; }
+#qaCarry { display:flex; align-items:center; gap:4px; }
+#qaCarry input { margin:0; }
+#qaComposer {
+  display: grid; gap: 6px; flex: none; max-height: 57%; overflow-y: auto;
+  padding: 10px 16px; border-top: 1px solid var(--line);
+}
+.qaModels { font-size: 13px; }
+.qaModels select { padding: 4px 7px; }
+#qaDestination,#qaError { margin: 0; overflow-wrap: anywhere; font-size: 12px; }
+#qaPrompts { display: flex; flex-wrap: wrap; gap: 4px; }
+#qaPrompts button { padding: 4px 7px; font-size: 12px; border: 1px solid var(--line); }
+#qaQuestion { width: 100%; resize: vertical; min-height: 3.3em; max-height: 10em; }
+#qaHistoryInfo { font-size: 12px; }
+.qaActions button { padding: 4px 12px; }
+.qaActions { flex-wrap:wrap; justify-content:flex-end; }
+#qaCarry { margin-right:auto; }
+#qaPreview { font-size:13px; color:var(--green); padding-inline:7px; }
+#qaPreviewDialog { width:min(555px,92vw); overflow-wrap:anywhere; }
+#qaPreviewModel { color:var(--muted); font-size:13px; }
+#qaPayload dt { color:var(--green); font-size:13px; font-weight:600; margin:16px 0 6px; }
+#qaPayload dd { white-space:pre-wrap; line-height:1.7; margin:0; padding:10px 12px; background:var(--wash); border-radius:8px; }
+#qaNoteText { width: 100%; resize: vertical; min-height: 6em; }
+#qaNoteStatus:empty { display: none; }
+@media (max-width: 750px) {
+  main { --qa-width: min(80vw,350px); }
+  main:has(#qaPanel:not([hidden])) :is(#scroll,#ebookView) { right: 0; }
+}
