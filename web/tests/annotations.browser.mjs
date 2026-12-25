@@ -228,7 +228,20 @@ async function checkPdfAnnotations(expect) {
     if (!line || !match) return false;
     const partial = document.createRange(); partial.setStart(line,0); partial.setEnd(line,8);
     const expected = partial.getBoundingClientRect(), actual = match.getBoundingClientRect();
-    return expected.width > 1 && ["left","right","top","bottom"].every(edge=>Math.abs(actual[edge]-expected[edge])<2);
+    // Chromium rounds glyph bounds to device pixels at both scales. Also
+    // check the precise PDF anchor independently of the runner's font metrics.
+    const box = view(2).div.getBoundingClientRect();
+    const rect = records[0].anchor.pages[1].rects[0];
+    const viewport = view(2).viewport;
+    const [x1,y1] = viewport.convertToViewportPoint(rect[0],rect[1]);
+    const [x2,y2] = viewport.convertToViewportPoint(rect[2],rect[3]);
+    const projected = {left:box.left+Math.min(x1,x2)*box.width/viewport.width,
+      top:box.top+Math.min(y1,y2)*box.height/viewport.height,
+      right:box.left+Math.max(x1,x2)*box.width/viewport.width,
+      bottom:box.top+Math.max(y1,y2)*box.height/viewport.height};
+    const tolerance = 1 + viewer.currentScale / .75 / devicePixelRatio;
+    return expected.width > 1 && ["left","right","top","bottom"].every(edge=>
+      Math.abs(actual[edge]-projected[edge])<1 && Math.abs(actual[edge]-expected[edge])<=tolerance);
   };
   await waitFor(realign,"rotated and scaled PDF highlight remains on the exact text");
   expect((await revealPdfSource(viewer,source.anchor,()=>true)).includes("原文"),"source jumps back across pages");

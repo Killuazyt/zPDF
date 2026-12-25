@@ -217,7 +217,7 @@ const result=new Promise((resolve,reject)=>{done=err=>err?reject(err):resolve()}
 const profile=await mkdtemp(path.join(os.tmpdir(),"zpdf-epub-"));
 const browser=process.env.BROWSER_PATH || path.join(process.env["ProgramFiles(x86)"]||"","Microsoft","Edge","Application","msedge.exe");
 server.listen(0,"127.0.0.1");await once(server,"listening");
-const processHandle=spawn(browser,["--headless","--disable-gpu","--no-first-run","--disable-background-networking","--remote-debugging-address=127.0.0.1","--remote-debugging-port=0","--user-data-dir="+profile,
+const processHandle=spawn(browser,["--headless","--window-size=1200,960","--disable-gpu","--no-first-run","--disable-background-networking","--remote-debugging-address=127.0.0.1","--remote-debugging-port=0","--user-data-dir="+profile,
   "http://127.0.0.1:"+server.address().port],{stdio:"ignore",windowsHide:true});
 processHandle.once("error",done);
 const timer=setTimeout(()=>done(new Error("Browser timed out")),45000);
