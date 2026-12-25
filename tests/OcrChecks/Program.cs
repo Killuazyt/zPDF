@@ -3,6 +3,17 @@ using System.Text;
 using System.Text.Json;
 using ZPdf;
 
+BackupChecks.Run();
+
+// Some Windows Server CI images do not provide the English OCR capability.
+// Local checks remain strict and a present but failing engine always fails CI.
+if (args.Contains("--allow-missing-language") &&
+    !Windows.Media.Ocr.OcrEngine.AvailableRecognizerLanguages.Any(language =>
+        language.LanguageTag.StartsWith("en", StringComparison.OrdinalIgnoreCase)))
+{
+    Console.WriteLine("::warning::Windows English OCR language missing. Skipped live OCR checks.");
+    return;
+}
 // Requires the Windows English OCR language. Generate the four orientations locally.
 var folder = Directory.CreateTempSubdirectory("zpdf-ocr-check-");
 try
@@ -109,6 +120,13 @@ try
     var slightDrift = one with { X = one.X + one.Width*.04, Width = one.Width*.96 };
     var tolerant = await editor.CorrectAsync(pdf, fingerprint, 1, "en", [new(slightDrift,"FIRST")], 5, default);
     Expect(tolerant, "FIRST AND APPLE MIDDLE PAPAYA");
+    var backupFile = Path.Combine(folder.FullName, "real.zpdfbackup");
+    var shelf = new ReadingLibrary(Path.Combine(folder.FullName, "shelf.json"));
+    var emptyReader = JsonDocument.Parse("""{"positions":[],"annotations":[],"threads":[],"turns":[]}""");
+    new ReadingBackup(shelf, editor).Save(backupFile, emptyReader.RootElement, default);
+    var migrated = new OcrService(Path.Combine(folder.FullName, "migrated"));
+    new ReadingBackup(shelf, migrated).Restore(ReadingBackup.Read(backupFile, default), default);
+    Expect((await migrated.CachedAsync(pdf, fingerprint, 1, "uninstalled", default))!.Value, "FIRST AND APPLE MIDDLE PAPAYA");
     Console.WriteLine("Cold save/search, stable boxes, genuine re-recognition, restart, absent language, concurrent edits, deletion and reusable region raster passed.");
 }
 finally { folder.Delete(recursive: true); }

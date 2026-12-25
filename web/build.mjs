@@ -1,4 +1,4 @@
-import { cp, mkdir, readFile, writeFile } from "node:fs/promises";
+import { cp, lstat, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 
@@ -6,8 +6,23 @@ const root = path.dirname(fileURLToPath(import.meta.url));
 const pdfjs = path.join(root, "node_modules", "pdfjs-dist");
 const dist = path.join(root, "dist");
 const vendor = path.join(dist, "vendor");
-await mkdir(vendor, { recursive: true });
-await cp(path.join(root, "src"), dist, { recursive: true });
+// dotnet publish includes everything in dist. Never carry a stale asset or
+// an unrelated local file into the next distribution.
+const source = path.join(root, "src");
+const bundled = new Set(["index.html", "reading-desk.webp", "zpdf-mark.png",
+  "vendor/epub-core.mjs", "vendor/epubcfi.mjs", "vendor/epubjs-LICENSE.txt",
+  "vendor/epubjs-NOTICE.txt", "vendor/foliate-js/LICENSE", "vendor/foliate-js/mobi.js"]);
+const files = [];
+for (const file of await readdir(source, {recursive:true,withFileTypes:true})) {
+  const name = path.relative(source,path.join(file.parentPath,file.name)).split(path.sep).join("/");
+  if (file.isSymbolicLink()) throw new Error("Unsupported source link: "+name);
+  if (file.isFile() && (bundled.has(name) || /^[a-z0-9-]+\.(css|mjs)$/.test(name))) files.push(name);
+}
+if (await lstat(dist).then(s=>s.isSymbolicLink(),e=>{ if (e.code!=="ENOENT") throw e; }))
+  throw new Error("web/dist must be a regular build directory.");
+await rm(dist,{recursive:true,force:true,maxRetries:3});
+await mkdir(path.join(vendor,"foliate-js"), { recursive: true });
+for (const name of files) await cp(path.join(source,name),path.join(dist,name));
 const manifest = JSON.parse(await readFile(path.join(root, "package.json"), "utf8"));
 const index = path.join(dist, "index.html");
 await writeFile(index, (await readFile(index, "utf8")).replace("__ZPDF_VERSION__", manifest.version));

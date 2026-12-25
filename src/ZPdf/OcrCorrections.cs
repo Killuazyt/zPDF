@@ -65,6 +65,15 @@ public sealed partial class OcrService
         JsonElement raw, CancellationToken ct)
     {
         var path = CorrectionsFile(fingerprint, page);
+        return WithPageLock(path, ct, () =>
+        {
+            var saved = ReadCorrections(fingerprint, page);
+            return SaveEdits(path, saved, edits, expectedRevision, raw, ct);
+        });
+    }
+
+    private static T WithPageLock<T>(string path, CancellationToken ct, Func<T> action)
+    {
         var key = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(path.ToUpperInvariant())));
         using var mutex = new Mutex(false, @"Local\zPDF.OCR." + key);
         try { while (!mutex.WaitOne(100)) ct.ThrowIfCancellationRequested(); }
@@ -72,40 +81,45 @@ public sealed partial class OcrService
         try
         {
             ct.ThrowIfCancellationRequested();
-            var saved = ReadCorrections(fingerprint, page);
-            var revision = saved?.Revision ?? 0;
-            var records = saved?.Edits.ToList() ?? [];
-            foreach (var edit in edits)
-            {
-                var newest = records.LastOrDefault(c => Overlaps(c.Region, edit.Region));
-                if (newest?.Region == edit.Region && newest.Text == edit.Text) continue;
-                if (records.Any(c => c.Revision > expectedRevision && c.Revision <= revision && Overlaps(c.Region, edit.Region)))
-                    throw new InvalidOperationException("此行已在其他窗口修改。请重开纠错并核对最新文字。");
-                var current = ApplyCorrections(raw, new CorrectionPage(revision, raw, records), null).Deserialize<PageWords>(Json)!;
-                if (CutsThroughWord(edit.Region, current))
-                    throw new InvalidOperationException("选区截断了本页文字层中的一个词，请框住完整的词或整行再保存。");
-                var replacements = ReplacementWords(edit, current);
-                records.RemoveAll(c => c.Region == edit.Region);
-                records.Add(new Correction(revision+1, edit.Region, edit.Text, replacements));
-            }
-            if (!records.Any(c => c.Revision > revision)) return ApplyCorrections(raw, saved, null);
-            var next = new CorrectionPage(revision+1, raw, records);
-            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-            var temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
-            try
-            {
-                using (var output = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
-                {
-                    JsonSerializer.Serialize(output, next, Json);
-                    output.Flush(true);
-                }
-                ct.ThrowIfCancellationRequested();
-                File.Move(temp, path, true);
-            }
-            finally { File.Delete(temp); }
-            return ApplyCorrections(raw, next, null);
+            return action();
         }
         finally { mutex.ReleaseMutex(); }
+    }
+
+    private static JsonElement SaveEdits(string path, CorrectionPage? saved, IReadOnlyList<OcrEdit> edits,
+        int expectedRevision, JsonElement raw, CancellationToken ct)
+    {
+        var revision = saved?.Revision ?? 0;
+        var records = saved?.Edits.ToList() ?? [];
+        foreach (var edit in edits)
+        {
+            var newest = records.LastOrDefault(c => Overlaps(c.Region, edit.Region));
+            if (newest?.Region == edit.Region && newest.Text == edit.Text) continue;
+            if (records.Any(c => c.Revision > expectedRevision && c.Revision <= revision && Overlaps(c.Region, edit.Region)))
+                throw new InvalidOperationException("此行已在其他窗口修改。请重开纠错并核对最新文字。");
+            var current = ApplyCorrections(raw, new CorrectionPage(revision, raw, records), null).Deserialize<PageWords>(Json)!;
+            if (CutsThroughWord(edit.Region, current))
+                throw new InvalidOperationException("选区截断了本页文字层中的一个词，请框住完整的词或整行再保存。");
+            var replacements = ReplacementWords(edit, current);
+            records.RemoveAll(c => c.Region == edit.Region);
+            records.Add(new Correction(revision+1, edit.Region, edit.Text, replacements));
+        }
+        if (!records.Any(c => c.Revision > revision)) return ApplyCorrections(raw, saved, null);
+        var next = new CorrectionPage(revision+1, raw, records);
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        var temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            using (var output = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                JsonSerializer.Serialize(output, next, Json);
+                output.Flush(true);
+            }
+            ct.ThrowIfCancellationRequested();
+            File.Move(temp, path, true);
+        }
+        finally { File.Delete(temp); }
+        return ApplyCorrections(raw, next, null);
     }
 
     // Ignore tiny intersections between ascenders and descenders on adjacent lines.

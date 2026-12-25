@@ -45,6 +45,36 @@ export function readConversation(id) {
   });
 }
 
+export function snapshotConversations() {
+  return transaction(["threads","turns"],"readonly",tx => {
+    const threads = tx.objectStore("threads").getAll(), turns = tx.objectStore("turns").getAll();
+    return () => ({threads:threads.result, turns:turns.result});
+  });
+}
+
+// Import complete conversations only. A single conflicting turn must not
+// attach an imported answer to a different local discussion.
+export function restoreConversations(threads, turns) {
+  const grouped = new Map(threads.map(t=>[t.id,[]]));
+  for (const turn of turns) grouped.get(turn.threadId).push(turn);
+  return transaction(["threads","turns"],"readwrite",tx => {
+    const discussions = tx.objectStore("threads"), messages = tx.objectStore("turns");
+    const threadKeys = discussions.getAllKeys(), turnKeys = messages.getAllKeys();
+    let added = 0;
+    turnKeys.onsuccess = () => {
+      const existing = new Set(threadKeys.result), saved = new Set(turnKeys.result);
+      for (const thread of threads) {
+        const rows = grouped.get(thread.id);
+        if (existing.has(thread.id) || rows.some(t=>saved.has(t.id))) continue;
+        discussions.add({...thread,imported:true});
+        for (const row of rows) messages.add(row);
+        added++;
+      }
+    };
+    return () => added;
+  });
+}
+
 // Save the question before issuing its network request. Concurrent windows
 // cannot revive a deleted conversation or send from the same stale history.
 export async function appendTurn(thread, turn, fresh) {

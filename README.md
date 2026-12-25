@@ -2,20 +2,37 @@
 
 zPDF 是一个 Windows 本地图书阅读器，支持 PDF、EPUB、TXT、MOBI 和 AZW3。可以在扫描书中选字、复制和纠错，也可以为每本书单独开启划词翻译，或用自己的模型解释选段。
 
+[下载最新版本](https://github.com/Killuazyt/zPDF/releases/latest) · [换机维护与发布](docs/MAINTAINING.md) · [Windows 自动构建](https://github.com/Killuazyt/zPDF/actions/workflows/windows.yml)
+
 ## 安装与打开
 
-在 [GitHub Releases](https://github.com/Killuazyt/zPDF/releases/latest) 下载 Windows x64 安装包和配套公钥证书。
+适用于 Windows x64，系统版本至少为 Windows 10 2004。0.7.0 的两种发行包均随附 .NET 10 桌面运行时，需要 [Microsoft Edge WebView2 Evergreen Runtime](https://developer.microsoft.com/microsoft-edge/webview2/)。图书阅读、搜索、批注、OCR 和备份都可以离线使用。
 
-使用 Windows 10 2004 或更高版本的 x64 系统，安装 [.NET 8 桌面运行时（x64）](https://dotnet.microsoft.com/download/dotnet/8.0) 和 [Edge WebView2 Evergreen Runtime](https://developer.microsoft.com/microsoft-edge/webview2/)。应用随附阅读界面与 PDF.js，在无网络时也可打开本地图书。
+| 下载内容 | 使用方式 |
+| --- | --- |
+| `zPDF-0.7.0.0-win-x64.zip` | 解压全部文件，运行 `zPDF.exe`。无需管理员权限或导入证书。更新时请解压到新目录。 |
+| `zPDF-0.7.0.0-x64.msix` 与 `zPDF-signing.cer` | 使用开始菜单和 Windows「打开方式」。已有相同签名的安装版可直接更新，保留原配置。 |
+| `SHA256SUMS.txt` | 用 `Get-FileHash .\文件名 -Algorithm SHA256` 核对下载内容。源码归档和可执行 ZIP 有区别，请按上表文件名选择。 |
 
-双击已受信任的 `.msix` 安装，在开始菜单打开 zPDF。开发构建使用本地自签名，首次安装前请核对构建输出中的证书指纹与随包 `.cer`，在管理员 PowerShell 中将这份公钥证书导入本机的“受信任人”。随后用日常用户账户安装。
+MSIX 使用开发者自签名证书。仅在信任发行人、核对了发布页的文件摘要和证书指纹后，在管理员 PowerShell 中执行首次信任操作。之后回到普通用户窗口安装。没有确认信任时可选 ZIP。详见 [Microsoft 的 MSIX 证书说明](https://learn.microsoft.com/windows/msix/package/create-certificate-package-signing)。
 
 ```powershell
-# 在安装包所在目录运行，第一次信任开发证书时需要管理员权限
+# 查看公钥证书的指纹
+(Get-PfxCertificate -FilePath .\zPDF-signing.cer).Thumbprint
+# 首次信任开发证书时使用管理员 PowerShell
 Import-Certificate -FilePath .\zPDF-signing.cer -CertStoreLocation Cert:\LocalMachine\TrustedPeople
-# 日常用户账户
-Add-AppxPackage -Path .\zPDF-0.6.1.0-x64.msix
+# 切回普通用户 PowerShell
+Add-AppxPackage -Path .\zPDF-0.7.0.0-x64.msix
 ```
+
+## 换电脑、重装或清理文件前
+
+1. **在原来用的版本中备份**。旧安装版请先就地更新至 0.7.0 或更高版本。保存笔记并结束正在生成的问答，打开「设置 → 备份与恢复 → 导出备份」。需要保留问答时，勾选「包含问答历史和关联的原文片段」。
+2. **将 `.zpdfbackup` 和原书分别复制到安全位置**。备份含书名、阅读位置、排版、书签、高亮、笔记，以及人工纠错页的 OCR 文字和坐标。备份未加密，可能含私人内容，请勿上传到公开仓库。图书文件、原路径、封面缓存、翻译开关、模型配置、API 密钥与未发送的草稿都不会打包。即使选择免安装版，阅读记录也保存在 Windows 用户配置中。
+3. **在新电脑先恢复，再开书**。空书架点「从备份恢复」，或在书架打开「设置 → 备份与恢复 → 选择备份文件」。核对日期和数量，如需问答再勾选恢复对话，确认后点「批量定位」多选原书。可分目录重复操作，也可逐本定位。按内容匹配，允许改名和移动，格式或内容变化的图书请用原件。封面会在重开时生成。
+4. **抽查后再清理旧数据**。检查原书能打开、笔记能跳回原文、纠错页正常、问答齐全。新机器需要自行重新配置翻译和问答服务。导入的对话初次打开时不自动附上历史和前后文。
+
+恢复按缺失项合并。已存在的阅读位置、同一条批注、同一段对话及同一页 OCR 纠错优先保留本机版本。中断后可重试。只导入自己信任的备份。GitHub 源码和 Release 均不保存个人阅读数据。
 
 ## 阅读与划词
 
@@ -34,7 +51,7 @@ Add-AppxPackage -Path .\zPDF-0.6.1.0-x64.msix
 - 按 Ctrl+F 搜索整本书。结果列表会标出命中词，搜索框中按 Enter 或 Shift+Enter 可前后切换，也可用 F3 或 Shift+F3。扫描书的当前页识别后，搜索结果会自动更新。若想搜其余扫描页，点击「识别待搜索页」，随时可取消后续页的处理。
 - 「导航与搜索」提供目录和 PDF 缩略图。使用目录、搜索、批注或问答出处跳转后，点击底部「返回上一处」或按 Alt+← 回到刚才读的位置，Alt+→ 前进。跳转记录只对当前打开的书有效，普通滚动和逐页翻阅不占用记录。
 - 在「书签与批注」中添加书签，快捷键是 Ctrl+D。选中正文后可直接点浮条上的「高亮」，或按 Ctrl+Shift+H。侧栏可按名称、原文或笔记查找，点击标题返回原文。可撤销本书最近一次移除。五种格式的书签和批注均按图书指纹保存在本机。
-- 「导出」把本书全部已保存的书签、引文和笔记写入一个 Markdown 文件，即使当前筛选了列表也会导出全部。导出不包含问答历史、API 配置或 OCR 纠正记录，暂不支持导入恢复。
+- 「导出」把本书全部已保存的书签、引文和笔记写入一个 Markdown 文件，即使当前筛选了列表也会导出全部。Markdown 供阅读与分享，换机恢复请使用「备份与恢复」。
 - 扫描 PDF 里只想读一行时，点「框选识别」，沿文字拖动或画框。预览框就是送去识别的区域。「复制原文」复制框内结果，开启翻译后也只发送该选区。要为整页建立可划选的文字层，可切回「划词」后点「识别本页」。
 
 在密排扫描页上，从目标短语的第一个字拖到最后一个字，横向轻划时预览框会贴合印刷行。要选两行，上下拉开选框，包住两行的首尾。在有清晰栏间空白的双栏页上，也可以在「划词」模式里沿一栏跨行选择。
@@ -82,20 +99,14 @@ Add-AppxPackage -Path .\zPDF-0.6.1.0-x64.msix
 
 ## 构建与测试
 
-开发环境使用 .NET 8 SDK、Node.js 22.13+ 或 24+、Windows 10/11 SDK x64 打包与签名工具。仓库使用 WPF／WebView2、本地 PDF.js 和 Windows.Media.Ocr。图书和参考仓库放在项目的上一级目录。
+使用 Windows x64、PowerShell、Git 和 Edge。可选第一条脚本会把固定版本的 .NET 10 SDK 与 Node.js 24 下载到仓库同级的 `.tools/zPDF` 并核对摘要，只为当前 PowerShell 窗口配置环境。已经装好对应工具可跳过。
 
 ```powershell
-cd web
-npm.cmd ci
-npm.cmd test
-npm.cmd run test:epub
-cd ..
-dotnet build src/ZPdf/ZPdf.csproj -c Release
-dotnet run --project tests/TranslationChecks
-dotnet run --project tests/OcrChecks
-./packaging/Build.ps1 -DevelopmentCertificate
+git clone https://github.com/Killuazyt/zPDF.git
+cd zPDF
+.\scripts\Use-BuildTools.ps1
+.\scripts\Verify.ps1
+.\packaging\Build.ps1
 ```
 
-构建脚本默认把签名的 x64 MSIX 和公钥证书放入仓库同级的 `dist` 目录，签名私钥保存在 Windows 证书存储中。正式发布可传 `-CertificateThumbprint` 使用自己的代码签名证书。安装包依赖系统共享的 .NET 桌面运行时和 WebView2。
-
-前端测试先构建阅读器，再生成一份 PDF 验证按需读取、截短响应和换书取消。翻译测试用本地模拟 HTTP 响应验证三种协议、签名、凭据隔离、错误和超时。Windows OCR 的最终验收应在安装后的应用中进行，可用一份有文字层的 PDF 和一份扫描 PDF 检查跨行拖选、旋转后框选和重开后的缓存。
+最后一条命令在同级 `dist` 目录生成自带运行时的 ZIP 和 SHA-256 校验文件。无需签名私钥、个人图书或 API 账号。完整测试需要 WebView2 和 Windows 英语 OCR。生成签名 MSIX 还需 Windows SDK 的 x64 打包工具。见[换机维护、签名与发布步骤](docs/MAINTAINING.md)。

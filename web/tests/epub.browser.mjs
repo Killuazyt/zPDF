@@ -42,6 +42,7 @@ async function inBrowser(sampleNames) {
   Object.defineProperty(window.chrome ||= {},"webview",{value:host});
   const {openEpub} = await import("./epub.mjs");
   const expect = (condition, msg) => { if (!condition) throw new Error(msg); };
+  await (await import("/test-backup.mjs")).checkBackup(expect,openEpub,host);
   for (const v of [2,3]) {
     const data = new Uint8Array(await (await fetch("/sample"+v)).arrayBuffer());
     let loc, selection, shortcut, reports = 0;
@@ -196,6 +197,7 @@ const server=createServer(async(req,res)=>{
   try {
     if (p==="/") {res.setHeader("Content-Type","text/html;charset=utf-8");return res.end('<div id="reader" style="height:500px;width:600px"></div><script type="module" src="/check.mjs"></script>');}
     if (p==="/check.mjs") {res.setHeader("Content-Type","text/javascript");return res.end('('+inBrowser.toString()+')('+JSON.stringify(process.argv.slice(2).map(p=>path.basename(p)))+').then(()=>fetch("/passed")).catch(e=>fetch("/failed",{method:"POST",body:e.stack}));');}
+    if (p==="/test-backup.mjs") {res.setHeader("Content-Type","text/javascript");return res.end(await readFile(new URL("./backup.browser.mjs",import.meta.url)));}
     if (p==="/test-annotations.mjs") {res.setHeader("Content-Type","text/javascript");return res.end(await readFile(new URL("./annotations.browser.mjs",import.meta.url)));}
     if (p==="/test-qa.mjs") {res.setHeader("Content-Type","text/javascript");return res.end(await readFile(new URL("./qa.browser.mjs",import.meta.url)));}
     if (p==="/test-navigation.mjs") {res.setHeader("Content-Type","text/javascript");return res.end(await readFile(new URL("./navigation.browser.mjs",import.meta.url)));}
@@ -219,7 +221,7 @@ const processHandle=spawn(browser,["--headless","--disable-gpu","--no-first-run"
   "http://127.0.0.1:"+server.address().port],{stdio:"ignore",windowsHide:true});
 processHandle.once("error",done);
 const timer=setTimeout(()=>done(new Error("Browser timed out")),45000);
-try { await result;console.log("PASS: EPUB 2/3, navigation, offline images/CSS, CFI/font/reopen, selection, passive content, annotations and selection QA"); }
+try { await result;console.log("PASS: EPUB 2/3, navigation, offline images/CSS, CFI/font/reopen, selection, passive content, annotations, selection QA and reading backup/restore"); }
 finally {
   clearTimeout(timer);
   server.close();server.closeAllConnections();

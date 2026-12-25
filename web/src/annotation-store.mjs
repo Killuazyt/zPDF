@@ -35,6 +35,29 @@ export const listEntries = book =>
   transaction("readonly", store => store.index("byBook").getAll(book));
 export const addEntry = entry => transaction("readwrite", store => store.add(entry));
 export const getEntry = (book,id) => transaction("readonly", store => store.get([book,id]));
+export const snapshotEntries = () => transaction("readonly", store => store.getAll());
+
+export async function restoreEntries(entries) {
+  const changed = new Set();
+  let added = 0;
+  await transaction("readwrite",store => {
+    const keys = store.getAllKeys();
+    keys.onsuccess = () => {
+      const existing = new Set(keys.result.map(([book,id])=>book+"/"+id));
+      for (const entry of entries) {
+        if (existing.has(entry.book+"/"+entry.id)) continue;
+        store.add(entry);
+        changed.add(entry.book);
+        added++;
+      }
+    };
+    return keys;
+  });
+  const updates = new BroadcastChannel("zpdf-annotation-changes");
+  for (const book of changed) updates.postMessage(book);
+  updates.close();
+  return added;
+}
 
 // Compare and write in the same transaction. A second window may have edited
 // the note between opening the editor and submitting it.

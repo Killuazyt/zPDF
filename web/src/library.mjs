@@ -30,7 +30,7 @@ export function displayTitle(name) {
 }
 
 export function initLibrary(report) {
-  let generation = 0, books = [];
+  let generation = 0, books = [], matching = false;
   const filter = el("shelfFilter");
   const coverColors = ["#335747", "#475875", "#87553d", "#67546d", "#476a70", "#795944", "#5b6450"];
   const visibleCovers = new IntersectionObserver(entries => {
@@ -121,6 +121,12 @@ export function initLibrary(report) {
   }
   function renderBooks() {
     visibleCovers.disconnect();
+    const missing = books.filter(book=>book.missing).length;
+    el("missingBooks").hidden = !missing && !matching;
+    el("matchBooks").hidden = matching;
+    el("cancelMatch").hidden = !matching;
+    el("missingInfo").textContent = matching ? "正在核对所选文件的内容…" :
+      missing+" 本图书需要重新定位。选择原文件即可关联，改过文件名也可以。";
     const query = filter.value.trim().toLowerCase();
     const [first, ...rest] = books;
     const found = query ? books.filter(b => (b.title + " " + b.format).toLowerCase().includes(query)) : rest;
@@ -151,6 +157,17 @@ export function initLibrary(report) {
     if (!confirm("清空近期阅读记录？图书和阅读位置会保留。")) return;
     await rpc("recent/clear");
     await refresh();
+  });
+  el("cancelMatch").onclick = () => action(()=>rpc("recent/cancel-match"));
+  el("matchBooks").onclick = () => action(async () => {
+    if (matching) return;
+    matching = true; renderBooks();
+    try {
+      const result = await rpc("recent/match");
+      if (result && !el("empty").hidden) report("已重新定位 "+result.matched+" 本图书。"+
+        (result.unreadable ? result.unreadable+" 个文件无法读取。" : "")+
+        (result.matched ? "" : "请确认选择了相同格式和内容的原文件。"));
+    } finally { matching = false; await refresh(); }
   });
   return refresh;
 }

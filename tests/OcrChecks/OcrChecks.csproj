@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
-    <TargetFramework>net8.0-windows10.0.19041.0</TargetFramework>
+    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
     <!-- Windows PDF rasterization can vary with process DPI awareness. -->
     <ApplicationManifest>../../src/ZPdf/app.manifest</ApplicationManifest>
     <ImplicitUsings>enable</ImplicitUsings>
@@ -10,5 +10,8 @@
   <ItemGroup>
     <Compile Include="../../src/ZPdf/OcrService.cs" Link="OcrService.cs" />
     <Compile Include="../../src/ZPdf/OcrCorrections.cs" Link="OcrCorrections.cs" />
+    <Compile Include="../../src/ZPdf/OcrBackup.cs" Link="OcrBackup.cs" />
+    <Compile Include="../../src/ZPdf/ReadingBackup.cs" Link="ReadingBackup.cs" />
+    <Compile Include="../../src/ZPdf/ReadingLibrary.cs" Link="ReadingLibrary.cs" />
   </ItemGroup>
 </Project>

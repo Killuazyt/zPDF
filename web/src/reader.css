@@ -61,9 +61,12 @@ main { flex: 1; min-height: 0; position: relative; background: var(--stage); ove
 h1 { margin: 0; font-size: 26px; font-weight: 600; }
 #empty p { color: var(--muted); margin: 10px 0 24px; }
 #openMain { padding: 10px 21px; }
+#restoreMain { margin-top:8px; font-size:13px; color:var(--green); }
 #library { width: min(1170px, 100%); margin: auto; padding: clamp(20px, 4vh, 44px) clamp(24px, 5vw, 58px); }
 .libraryHeading { display: flex; align-items: center; gap: 12px; margin: 32px 0 16px; }
 .libraryHeading h2 { flex:1; }
+#missingBooks { display:flex; align-items:center; gap:12px; justify-content:space-between; font-size:13px; color:var(--muted); margin:0 0 16px; padding:8px 12px 8px 16px; border:1px solid var(--line); border-radius:10px; background:var(--paper); }
+#missingBooks button { flex:none; color:var(--green); font-weight:600; }
 .shelfSearch { display:flex; gap:7px; align-items:center; background:var(--field); padding:0 11px; border-radius:9px; color:var(--muted); border:1px solid var(--line); }
 .shelfSearch:focus-within { outline:2px solid var(--green); }
 .shelfSearch input { font-size:13px; background:none; color:var(--ink); width:clamp(142px,17vw,225px); border:none; padding:8px 0; outline:none; }
@@ -175,6 +178,22 @@ input[type=checkbox] { accent-color: var(--green); }
 #configMessage { font-size: 13px; min-height: 18px; overflow-wrap: anywhere; }
 .qaSettingsEntry { display:flex; align-items:center; justify-content:space-between; padding:12px 0; border-bottom:1px solid var(--line); }
 .qaSettingsEntry h3 { margin:0; }
+#readingBackup { width:min(460px,calc(100vw - 30px)); }
+body:has(#readingBackup[open]) #settings { visibility:hidden; }
+body:has(#readingBackup[open]) #settings::backdrop { background:transparent; }
+#readingBackup[open] { display:flex; flex-direction:column; }
+#readingBackup .fields { padding:4px 22px 12px; }
+#readingBackup h3 { margin:16px 0 10px; font-size:16px; }
+#readingBackup p { margin:8px 0; line-height:1.65; text-wrap:pretty; }
+#readingBackup .check { color:var(--ink); margin:14px 0; cursor:pointer; }
+.backupPrivacy { color:var(--muted); font-size:12px; }
+#backupCounts { display:grid; grid-template-columns:repeat(3,1fr); gap:12px; padding:15px; border-radius:10px; background:var(--wash); }
+#backupCounts div { display:flex; flex-direction:column-reverse; align-items:center; gap:4px; }
+#backupCounts dd { color:var(--green); margin:0; font-size:20px; font-weight:600; }
+#backupCounts dt { color:var(--muted); font-size:12px; }
+#backupStatus { color:var(--green); font-size:13px; overflow-wrap:anywhere; }
+#backupStatus:empty { display:none; }
+#backupStatus[data-error] { color:var(--ink); font-weight:600; }
 #qaPresetHint, #qaConfigStatus { color:var(--muted); font-size:13px; line-height:1.5; overflow-wrap:anywhere; }
 #qaConfigStatus { min-height:1.5em; }
 #qaSettings .dialogActions { flex-wrap:wrap; }

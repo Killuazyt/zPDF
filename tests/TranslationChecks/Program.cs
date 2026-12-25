@@ -219,6 +219,24 @@ try
     books.SaveCover(coverId, jpeg);
     secondWindow.Clear();
     Check(books.ReadCover(coverId) is null && !books.HasCover(coverId), "clear removes thumbnail from disk");
+    var originals = new[] { "paper.pdf", "novel.epub", "book.txt", "one.mobi", "two.azw3" };
+    var paths = originals.Select(name => Path.Combine(directory.FullName, "moved-" + name)).ToArray();
+    for (int i=0; i<paths.Length; i++)
+    {
+        File.WriteAllText(paths[i], originals[i]);
+        var key = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(paths[i])));
+        books.Opened(key, "", originals[i], Path.GetExtension(originals[i])[1..], "Part " + i);
+    }
+    var expectedOrder = books.Recent().ToList();
+    var wrongPath = Path.Combine(directory.FullName, "wrong-edition.pdf");
+    File.WriteAllText(wrongPath, "wrong edition");
+    await Expect<OperationCanceledException>(() => books.LocateAsync(paths, new CancellationToken(true)), "cancel locating originals");
+    Check(books.Recent().All(book => book.Path == ""), "cancel never writes paths");
+    var matched = await books.LocateAsync([wrongPath, wrongPath + ".missing.pdf", paths[0], .. paths], default);
+    Check(matched.Matched == 5 && matched.Unreadable == 1, "batch locate by fingerprint, ignore duplicates");
+    Check(books.Recent().Select(book=>book with {Path=""}).SequenceEqual(expectedOrder), "batch locate preserves order, dates and progress");
+    Check(books.Recent().All(book => File.ReadAllText(book.Path)==book.Title), "exact contents for each restored title");
+    Check((await books.LocateAsync(paths, default)).Matched==0, "batch locate never replaces existing paths");
     Console.WriteLine("Reading library checks passed: defaults, persistence, order, relocation, per-book preferences, concurrent updates and JPEG cover cache.");
 }
 finally { directory.Delete(true); }

@@ -91,8 +91,14 @@
         <h1>打开一本书</h1>
         <p>拖入 PDF、EPUB、TXT、MOBI 或 AZW3 开始阅读。</p>
         <button id="openMain" class="primary"><svg><use href="#i-folder"/></svg>选择文件</button>
+        <button id="restoreMain" aria-haspopup="dialog">从备份恢复…</button>
       </div>
       <div id="library" hidden>
+        <div id="missingBooks" hidden>
+          <span id="missingInfo" role="status"></span>
+          <button id="matchBooks" title="选择多本图书原件，按文件内容匹配"><svg><use href="#i-folder"/></svg>批量定位</button>
+          <button id="cancelMatch" hidden>取消定位</button>
+        </div>
         <div id="continueBook"></div>
         <div class="libraryHeading">
           <h2 id="shelfHeading">近期阅读</h2>
@@ -139,6 +145,8 @@
       <div class="aboutApp"><img src="./zpdf-mark.png" alt=""><div><strong>zPDF 阅读器</strong><p>当前版本 <span id="aboutVersion">__ZPDF_VERSION__</span></p></div></div>
       <h3>本版更新</h3>
       <ul>
+        <li>在「设置 → 备份与恢复」迁移书架、阅读进度、书签、高亮、笔记和 OCR 纠错。问答历史可单独勾选。</li>
+        <li>新增免安装 ZIP，两个版本都随附 .NET 10 桌面运行时。</li>
         <li>书架可按书名或格式查找，封面旁显示阅读进度。</li>
         <li>新增暖纸、深色和专注阅读（F11）。电子书可以按书调整字体、行距和正文宽度。</li>
         <li>搜索自动纳入新识别的页面。划选可直接高亮，批注支持查找、撤销移除和 Markdown 导出。</li>
@@ -151,6 +159,7 @@
   <dialog id="settings"><form id="configForm" autocomplete="off">
     <div class="dialogHeader"><h2>阅读设置</h2><button id="closeSettings" type="button" class="icon" title="关闭" aria-label="关闭设置"><svg><use href="#i-x"/></svg></button></div>
     <div class="fields">
+      <div class="qaSettingsEntry"><h3>阅读数据</h3><button type="button" id="backupManage" aria-haspopup="dialog">备份与恢复</button></div>
       <div class="qaSettingsEntry"><h3>选段问答</h3><button type="button" id="qaManage">管理问答模型</button></div>
       <h3>翻译服务</h3>
       <label>服务提供方<select id="provider"><option value="compatible">OpenAI 兼容接口</option><option value="aliyun">阿里云机器翻译</option><option value="tencent">腾讯混元翻译</option></select></label>
@@ -166,6 +175,28 @@
     </div>
     <div class="dialogActions"><button id="test" type="button">测试已保存配置</button><button type="submit" class="primary">保存设置</button></div>
   </form></dialog>
+  <dialog id="readingBackup" aria-labelledby="backupTitle">
+    <div class="dialogHeader"><h2 id="backupTitle">备份与恢复</h2><button id="backupClose" class="icon" aria-label="关闭备份"><svg><use href="#i-x"/></svg></button></div>
+    <div class="fields">
+      <section id="backupIntro">
+        <h3>将阅读记录带到新电脑</h3>
+        <p>一次备份书架、阅读位置与排版、书签、高亮、笔记，以及纠错页的 OCR 文字。</p>
+        <p>请另存图书原件。备份不含原文件、文件路径、翻译开关或 API 配置。</p>
+      </section>
+      <section id="backupPreview" hidden>
+        <h3 id="backupDate"></h3>
+        <dl id="backupCounts"></dl>
+        <p>只补充缺失的记录。阅读位置、同一条批注、同一段对话或同一页纠错有冲突时，保留本机版本。</p>
+      </section>
+      <label class="check" id="backupQaChoice"><input id="backupQa" type="checkbox"><span id="backupQaLabel">包含问答历史和关联的原文片段</span></label>
+      <p class="backupPrivacy">备份文件未加密，请妥善保管，只恢复你信任的文件。</p>
+      <p id="backupStatus" role="status" aria-live="polite"></p>
+    </div>
+    <div class="dialogActions">
+      <button id="backupOpen">选择备份文件…</button><button id="backupSave" class="primary">导出备份…</button>
+      <button id="backupBack" hidden>取消恢复</button><button id="backupApply" class="primary" hidden>确认恢复</button>
+    </div>
+  </dialog>
   <dialog id="qaSettings" aria-labelledby="qaSettingsTitle">
     <form id="qaModelForm" autocomplete="off">
       <div class="dialogHeader"><h2 id="qaSettingsTitle">问答模型</h2><button id="qaSettingsClose" type="button" class="icon" aria-label="关闭问答模型设置"><svg><use href="#i-x"/></svg></button></div>

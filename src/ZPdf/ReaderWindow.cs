@@ -9,7 +9,7 @@ using Microsoft.Win32;
 
 namespace ZPdf;
 
-public sealed class ReaderWindow : Window
+public sealed partial class ReaderWindow : Window
 {
     private const string Host = "reader.zpdf.invalid";
     private const string Origin = "https://" + Host;
@@ -17,15 +17,18 @@ public sealed class ReaderWindow : Window
     private const string BookFilter = "图书 (*.pdf;*.epub;*.txt;*.mobi;*.azw3)|*.pdf;*.epub;*.txt;*.mobi;*.azw3";
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     private readonly WebView2 browser = new() { AllowExternalDrop = true };
-    private readonly OcrService ocr = new();
-    private readonly TranslationService translators = new();
-    private readonly QaService questions = new();
-    private readonly ReadingLibrary library = new();
+    private readonly OcrService ocr;
+    private readonly TranslationService translators;
+    private readonly QaService questions;
+    private readonly ReadingLibrary library;
+    private readonly string browserProfile;
+    private readonly Func<FileDialog, string[]> chooseFiles;
     private readonly CancellationTokenSource lifetime = new();
     private CancellationTokenSource documentLife = new();
     private Document? document;
     private sealed record Question(string Id, CancellationTokenSource Stop);
     private Question? activeQuestion;
+    private CancellationTokenSource? locating;
     private int openVersion;
     private string? launchPath;
 
@@ -35,8 +38,19 @@ public sealed class ReaderWindow : Window
         public bool TranslationEnabled { get; set; }
     }
 
-    public ReaderWindow(string? path)
+    public ReaderWindow(string? path) : this(path,
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "zPDF", "WebView2"),
+        new(), new(), new(), new()) { }
+
+    internal ReaderWindow(string? path, string profile, ReadingLibrary library, OcrService ocr,
+        TranslationService translators, QaService questions, Func<FileDialog, string[]>? picker = null)
     {
+        browserProfile = profile;
+        this.library = library;
+        this.ocr = ocr;
+        this.translators = translators;
+        this.questions = questions;
+        chooseFiles = picker ?? (dialog => dialog.ShowDialog(this) == true ? dialog.FileNames : []);
         launchPath = path;
         Width = 1180;
         Height = 850;
@@ -62,8 +76,7 @@ public sealed class ReaderWindow : Window
             var assets = Path.Combine(AppContext.BaseDirectory, "web");
             if (!File.Exists(Path.Combine(assets, "index.html")))
                 throw new IOException("缺少阅读器资源，请重新构建或安装。");
-            var profile = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "zPDF", "WebView2");
-            var env = await CoreWebView2Environment.CreateAsync(null, profile);
+            var env = await CoreWebView2Environment.CreateAsync(null, browserProfile);
             await browser.EnsureCoreWebView2Async(env);
             var core = browser.CoreWebView2;
             core.Settings.AreHostObjectsAllowed = false;
@@ -153,6 +166,8 @@ public sealed class ReaderWindow : Window
             if (expectedId is not null && fingerprint != expectedId)
                 throw new InvalidDataException("文件内容与记录的书籍不同，请重新选择原书。");
             var enabled = library.IsTranslationEnabled(fingerprint);
+            pendingBackup = null;
+            locating?.Cancel();
             ReleaseDocument();
             document = new Document(file, fingerprint, format, input) { TranslationEnabled = enabled };
         }
@@ -167,7 +182,22 @@ public sealed class ReaderWindow : Window
     {
         var dialog = new OpenFileDialog { Filter = BookFilter, Title = title };
         // WebView2's callback must unwind before entering the native modal loop.
-        return await Dispatcher.InvokeAsync(() => dialog.ShowDialog(this) == true ? dialog.FileName : null);
+        return await Dispatcher.InvokeAsync(() => chooseFiles(dialog).FirstOrDefault());
+    }
+
+    private async Task<object?> LocateBooksAsync()
+    {
+        if (document is not null || locating is not null) throw new InvalidOperationException("请在书架中定位图书。");
+        using var operation = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
+        locating = operation;
+        try
+        {
+            var dialog = new OpenFileDialog { Title = "选择需要重新定位的图书原件（可多选）", Filter = BookFilter, Multiselect = true };
+            var paths = await Dispatcher.InvokeAsync(() => chooseFiles(dialog));
+            if (paths.Length == 0) return null;
+            return await Task.Run(() => library.LocateAsync(paths, operation.Token), operation.Token);
+        }
+        finally { locating = null; }
     }
 
     private async Task<bool> ExportNotesAsync(JsonElement payload)
@@ -182,7 +212,7 @@ public sealed class ReaderWindow : Window
             Title = "导出书签与批注", Filter = "Markdown 文档 (*.md)|*.md",
             FileName = stem + " - 阅读笔记.md", DefaultExt = ".md", OverwritePrompt = true
         };
-        var destination = await Dispatcher.InvokeAsync(() => dialog.ShowDialog(this) == true ? dialog.FileName : null);
+        var destination = await Dispatcher.InvokeAsync(() => chooseFiles(dialog).FirstOrDefault());
         if (destination is null) return false;
         if (!Path.GetExtension(destination).Equals(".md", StringComparison.OrdinalIgnoreCase))
             throw new IOException("请选择以 .md 结尾的文件名。");
@@ -274,6 +304,12 @@ public sealed class ReaderWindow : Window
                 case "notes/export":
                     result = new { saved = await ExportNotesAsync(payload) };
                     break;
+                case "backup/save":
+                case "backup/open":
+                case "backup/restore":
+                case "backup/cancel":
+                    result = await BackupAsync(method, payload);
+                    break;
                 case "book/parsed":
                     var parsed = SelectedBook(payload);
                     if (!parsed.Parsed)
@@ -345,6 +381,12 @@ public sealed class ReaderWindow : Window
                     var moved = library.Find(Value(payload, "id") ?? "");
                     if (await PickBookAsync("重新定位 · " + moved.Title) is { } newPath)
                         await OpenAsync(newPath, moved.Id);
+                    break;
+                case "recent/match":
+                    result = await LocateBooksAsync();
+                    break;
+                case "recent/cancel-match":
+                    locating?.Cancel();
                     break;
                 case "recent/remove":
                     library.Remove(Value(payload, "id") ?? "");

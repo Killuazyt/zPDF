@@ -4,6 +4,7 @@ import { initSettings, settings, showSettings } from "./settings.mjs";
 import { endpoint, rpc, onDocument, onError } from "./bridge.mjs";
 import { bookSource, readBookBytes } from "./book.mjs";
 import { initLibrary, readingProgress, displayTitle } from "./library.mjs";
+import { initBackup } from "./backup-dialog.mjs";
 import { cacheCover, ebookCover, pdfCover } from "./covers.mjs";
 import { initAnnotations } from "./annotations.mjs";
 import { initNavigation } from "./navigation.mjs";
@@ -47,6 +48,7 @@ const failure = err => err?.message || String(err);
 const clamp = (x, low, high) => Math.max(low, Math.min(high, x));
 const ocrKey = page => page + "/" + settings.ocrLanguage;
 const refreshLibrary = initLibrary(say);
+initBackup(() => !book, refreshLibrary);
 function setMode(mode) {
   const choices = el("appearance").querySelectorAll("button");
   if (![...choices].some(b => b.dataset.mode === mode)) mode = "light";

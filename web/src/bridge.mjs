@@ -34,7 +34,7 @@ export function rpc(type, payload = {}) {
     const recognizing = type === "ocr" || type === "ocr/region" || type === "ocr/correct";
     // The native file picker waits for the user and may remain open indefinitely.
     // The streaming QA call has a native deadline and explicit cancellation.
-    const timer = ["open","recent/locate","notes/export","qa/ask"].includes(type) ? null : setTimeout(() => {
+    const timer = ["open","recent/locate","recent/match","notes/export","backup/save","backup/open","backup/restore","qa/ask"].includes(type) ? null : setTimeout(() => {
       requests.delete(id);
       reject(new Error(recognizing ? "识别超时，请尝试框选局部文字。" : "请求超时，请重试。"));
     }, recognizing ? 180000 : 120000);

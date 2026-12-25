@@ -301,7 +301,8 @@ export function initQaPanel({getBook, goToSource, saveNote}) {
   function display(t, fresh, messages = []) {
     const pending = drafts.get(t?.id), changed = thread?.id !== t?.id;
     thread = t; draft = fresh; turns = messages; el("qaQuestion").value = pending?.question || "";
-    el("qaContext").checked = pending?.context ?? messages.at(-1)?.context ?? false;
+    el("qaContext").checked = pending?.context ?? (!t?.imported && !!messages.at(-1)?.context);
+    if (changed && t?.imported) el("qaUseHistory").checked = false;
     report(); drawList(); drawSource(); drawTurns();
     if (changed) el("qaBody").scrollTop = fresh ? 0 : el("qaBody").scrollHeight;
   }
